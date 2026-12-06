@@ -1,0 +1,3 @@
+[submodule "vendor/dust3d"]
+	path = vendor/dust3d
+	url = https://github.com/huxingyi/dust3d.git

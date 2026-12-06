@@ -1,0 +1,26 @@
+{
+  "name": "dust3d-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "build:engine": "bash tools/build-engine.sh",
+    "test:models": "node tools/test-models.ts",
+    "fetch:models": "node tools/fetch-test-models.ts",
+    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts",
+    "test:incremental": "node tools/test-incremental.ts",
+    "test:snapshot": "node tools/test-snapshot.ts"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

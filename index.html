@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dust3D Web</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <span class="brand">Dust3D <em>web</em></span>
+      <div class="group" role="group" aria-label="File">
+        <button id="new-button" type="button" title="New document">New</button>
+        <button id="open-button" type="button" title="Open a .ds3 file (⌘O)">Open…</button>
+        <button id="save-button" type="button" title="Download as .ds3 (⌘S)">Save</button>
+        <button id="export-button" type="button" title="Download the mesh as glTF binary (.glb)">Export .glb</button>
+        <input id="file-input" type="file" accept=".ds3" hidden />
+      </div>
+      <div class="group segmented" role="radiogroup" aria-label="Edit mode">
+        <button id="mode-select" type="button" role="radio" aria-checked="true" title="Select and move (S)">Select</button>
+        <button id="mode-add" type="button" role="radio" aria-checked="false" title="Add nodes (A)">Add</button>
+      </div>
+      <div class="group" role="group" aria-label="History">
+        <button id="undo-button" type="button" title="Undo (⌘Z)">Undo</button>
+        <button id="redo-button" type="button" title="Redo (⇧⌘Z)">Redo</button>
+      </div>
+      <label class="field">
+        <span>Example</span>
+        <select id="model-select"><option value="">Loading…</option></select>
+      </label>
+      <span class="spacer"></span>
+      <span id="doc-title" class="doc-title"></span>
+      <button id="help-button" type="button" title="Keyboard and mouse (?)" aria-label="Help">?</button>
+    </header>
+
+    <main class="workspace">
+      <section id="skeleton-pane" class="pane skeleton-pane" aria-label="Skeleton editor">
+        <div id="drop-hint" class="drop-hint" hidden>Drop a .ds3 file to open it</div>
+      </section>
+      <section id="viewport" class="pane viewport" aria-label="3D preview">
+        <div class="viewport-tools">
+          <label class="toggle"><input id="wireframe-toggle" type="checkbox" checked /> Wireframe <kbd>W</kbd></label>
+        </div>
+        <aside class="stats" aria-live="polite">
+          <div id="status" class="status">Starting engine…</div>
+          <dl>
+            <dt>Triangles</dt><dd id="stat-triangles">–</dd>
+            <dt>Core</dt><dd id="stat-engine">–</dd>
+            <dt>Round trip</dt><dd id="stat-roundtrip">–</dd>
+            <dt>Threads</dt><dd id="stat-threads">–</dd>
+          </dl>
+        </aside>
+      </section>
+      <aside id="parts-pane" class="pane parts-pane" aria-label="Parts">
+        <h2>Parts</h2>
+      </aside>
+    </main>
+
+    <dialog id="help-dialog" class="help">
+      <h2>Keyboard and mouse</h2>
+      <div class="help-columns">
+        <dl>
+          <dt><kbd>S</kbd> / <kbd>A</kbd></dt><dd>Select mode / Add mode</dd>
+          <dt>Click, <kbd>⇧</kbd>-click, drag box</dt><dd>Select nodes and edges</dd>
+          <dt>Drag a node</dt><dd>Move it (front: x/y, side: z/y); <kbd>⇧</kbd> locks the axis</dd>
+          <dt>Wheel over a node</dt><dd>Change its radius (or the selection's)</dd>
+          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Shrink / grow selected radius</dd>
+          <dt>Arrows</dt><dd>Nudge selection (<kbd>⇧</kbd> ×10)</dd>
+          <dt><kbd>⌫</kbd> / <kbd>Del</kbd></dt><dd>Delete selection</dd>
+          <dt><kbd>⌘A</kbd></dt><dd>Select all</dd>
+        </dl>
+        <dl>
+          <dt>Add mode click</dt><dd>Place a node, extending from the selected one</dd>
+          <dt>Add mode, click a node</dt><dd>Connect to it</dd>
+          <dt>Add mode wheel</dt><dd>Size of the next node</dd>
+          <dt>Wheel on empty space / pinch</dt><dd>Zoom</dd>
+          <dt>Middle-drag, <kbd>Space</kbd>-drag</dt><dd>Pan</dd>
+          <dt><kbd>F</kbd></dt><dd>Fit view</dd>
+          <dt><kbd>M</kbd> <kbd>B</kbd> <kbd>U</kbd> <kbd>C</kbd> <kbd>J</kbd></dt><dd>Mirror, subdivide, round, chamfer, disable part</dd>
+          <dt><kbd>H</kbd> / <kbd>L</kbd></dt><dd>Hide / lock part</dd>
+          <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> <kbd>⌘S</kbd> <kbd>⌘O</kbd></dt><dd>Undo, redo, save, open</dd>
+        </dl>
+      </div>
+      <form method="dialog"><button>Close</button></form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

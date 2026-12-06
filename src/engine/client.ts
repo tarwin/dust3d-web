@@ -1,0 +1,75 @@
+// Page-side handle on the engine worker.
+
+import type { FromEngine, MeshBuffers, ToEngine } from './protocol.ts';
+
+export interface GenerateResult {
+  id: number;
+  status: 0 | 1 | 2;
+  /** time inside the core */
+  engineMs: number;
+  /** request to result on the page, including queueing and transfer */
+  roundTripMs: number;
+  log: string;
+  mesh: MeshBuffers;
+}
+
+export class EngineClient {
+  readonly ready: Promise<{ threads: number }>;
+  /** Called with each finished generation. Superseded requests never report. */
+  onResult?: (result: GenerateResult) => void;
+  onError?: (message: string) => void;
+
+  private worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'dust3d-engine' });
+  private nextId = 1;
+  private sentAt = new Map<number, number>();
+
+  constructor() {
+    this.ready = new Promise((resolve, reject) => {
+      this.worker.onmessage = (event: MessageEvent<FromEngine>) => {
+        const message = event.data;
+        if (message.type === 'ready') resolve({ threads: message.threads });
+        else if (message.type === 'error') {
+          reject(new Error(message.message));
+          this.onError?.(message.message);
+        } else if (message.type === 'result') {
+          const sent = this.sentAt.get(message.id) ?? performance.now();
+          // Anything sent before this one was superseded in the worker's queue.
+          for (const id of this.sentAt.keys()) if (id <= message.id) this.sentAt.delete(id);
+          this.onResult?.({
+            id: message.id,
+            status: message.status,
+            engineMs: message.ms,
+            roundTripMs: performance.now() - sent,
+            log: message.log,
+            mesh: message.mesh,
+          });
+        }
+      };
+      this.worker.onerror = (event) => {
+        reject(new Error(event.message));
+        this.onError?.(event.message);
+      };
+    });
+  }
+
+  /**
+   * Queue the snapshot XML for generation. Parts and components marked __dirty="true"
+   * are rebuilt, and the root when rootDirty; the rest come from the engine's cache.
+   * Pass resetCache when the document is replaced (everything is rebuilt then).
+   * Returns the request id.
+   */
+  generate(xml: string, options: { rootDirty?: boolean; resetCache?: boolean } = {}): number {
+    const id = this.nextId++;
+    this.sentAt.set(id, performance.now());
+    this.send({ type: 'generate', id, xml, rootDirty: options.rootDirty ?? true, resetCache: options.resetCache });
+    return id;
+  }
+
+  setSmoothShadingAngle(degrees: number) {
+    this.send({ type: 'setSmoothShadingAngle', degrees });
+  }
+
+  private send(message: ToEngine) {
+    this.worker.postMessage(message);
+  }
+}

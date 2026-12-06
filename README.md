@@ -1,0 +1,55 @@
+# Dust3D Web
+
+A browser version of [Dust3D](https://github.com/huxingyi/dust3d) (MIT). The upstream C++
+core (`vendor/dust3d/dust3d`, no Qt) is compiled to multithreaded WebAssembly. The UI is
+new: TypeScript + Three.js.
+
+```
+page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker (engine.worker.ts)
+  owns the document                ◀── mesh buffers ──    WASM runtime thread
+                                                            └─ generation pthread (engine.cc)
+                                                                 └─ core's std::threads (worker pool)
+```
+
+| Path | What |
+| --- | --- |
+| `src/document/snapshot.ts` | The document as the core sees it (string attribute maps), XML read/write matching `snapshot_xml.cc` byte for byte |
+| `src/document/document.ts` | Editing: add/connect/move/resize/delete nodes, part merge and split, part flags, undo/redo, .ds3 save |
+| `src/document/dirty.ts` | Diffs each snapshot against the last generated one to set `__dirty`, so only changed parts rebuild |
+| `src/editor/skeleton-view.ts` | The 2D skeleton editor (front and side profiles on one canvas) |
+| `src/editor/parts-panel.ts` | Parts list: colour, visibility, lock, mirror/subdivide/round/chamfer/disable |
+| `src/engine/` | Worker hosting the WASM engine, and the page-side client |
+| `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
+
+## Setup
+
+```sh
+git submodule update --init
+npm install
+npm run build:engine     # needs emsdk (https://emscripten.org), e.g. ~/emsdk
+npm run fetch:models     # test models into public/models
+npm run dev              # http://localhost:5173
+npm test                 # all of the below
+npm run test:snapshot    # XML and .ds3 round trips are lossless
+npm run test:models      # every test model generates (Node build of the engine)
+npm run test:incremental # edits regenerated from the cache match a cold rebuild
+```
+
+Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the desktop app).
+
+## Things to know
+
+- **Cross-origin isolation is required.** WASM threads need `SharedArrayBuffer`, so the page
+  must be served with `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`. Vite sets these for dev and preview; set them
+  on any production host too (Netlify/Vercel/Cloudflare can; GitHub Pages can't).
+- **Never block the engine worker's main thread.** The core spawns nested `std::thread`s. When
+  the pre-made pool runs dry, Emscripten creates new Workers from that thread. Generation
+  therefore runs on its own pthread, and calls from JS into the engine must not take the
+  generation mutex (settings go through atomics).
+- **Incremental regeneration.** The engine keeps upstream's `GeneratedCacheContext` across
+  calls. Mark changed parts and components with `__dirty="true"` in the snapshot. Pass
+  `resetCache` when the document is replaced.
+- **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
+  `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
+  `-DDUST3D_LOG=ON` brings it back).
