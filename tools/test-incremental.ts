@@ -76,6 +76,7 @@ for (const path of paths) {
   if (only && !path.includes(only)) continue;
   const doc = EditorDocument.fromDs3(new Uint8Array(await readFile(join(root, 'public/models', path))), path);
   const tracker = new DirtyTracker();
+  engine.loadAssets(doc.assets);
   engine.resetCache();
   const first = tracker.engineInput(doc.snapshot);
   await engine.generate(first.xml, first.rootDirty);

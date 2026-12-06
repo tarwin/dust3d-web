@@ -26,6 +26,8 @@ const ui = {
   viewport: $<HTMLElement>('viewport'),
   parts: $<HTMLElement>('parts-pane'),
   wireframe: $<HTMLInputElement>('wireframe-toggle'),
+  texture: $<HTMLInputElement>('texture-toggle'),
+  textureMs: $<HTMLElement>('stat-texture'),
   dropHint: $<HTMLElement>('drop-hint'),
   status: $<HTMLElement>('status'),
   triangles: $<HTMLElement>('stat-triangles'),
@@ -57,6 +59,20 @@ let pending = false;
 let resetNext = false;
 let frameNext: 'once' | 'follow' | undefined;
 let lastStatus = '';
+// Texturing follows the mesh once edits pause (a drag would otherwise queue one per
+// frame); its result is shown only if no newer mesh has arrived since.
+const TEXTURE_DELAY_MS = 250;
+let latestMeshId = 0;
+let textureTimer = 0;
+
+function scheduleTexture() {
+  clearTimeout(textureTimer);
+  if (!ui.texture.checked || !latestMeshId || inFlight || pending) return;
+  const id = latestMeshId;
+  textureTimer = window.setTimeout(() => {
+    if (id === latestMeshId && !inFlight && !pending && ui.texture.checked) engine.texture(id);
+  }, TEXTURE_DELAY_MS);
+}
 
 function requestGenerate() {
   if (inFlight) {
@@ -65,6 +81,7 @@ function requestGenerate() {
   }
   pending = false;
   if (!doc.snapshot.nodes.size) {
+    latestMeshId = 0;
     viewer.setMesh(emptyMesh());
     ui.triangles.textContent = '0';
     setStatus('Empty document');
@@ -80,6 +97,7 @@ function requestGenerate() {
 
 engine.onResult = (result: GenerateResult) => {
   inFlight = false;
+  latestMeshId = result.id;
   viewer.setMesh(result.mesh, { frame: frameNext });
   frameNext = undefined;
   ui.triangles.textContent = (result.mesh.positions.length / 9).toLocaleString();
@@ -89,6 +107,17 @@ engine.onResult = (result: GenerateResult) => {
   setStatus(result.log ? `${lastStatus}: ${result.log}` : lastStatus, result.status !== 1);
   if (result.status === 0) resetNext = true; // the engine dropped its cache
   if (pending) requestGenerate();
+  else scheduleTexture();
+};
+engine.onTexture = (result) => {
+  if (result.id !== latestMeshId || !ui.texture.checked || inFlight) return; // superseded
+  if (result.status === 1 && result.mesh) {
+    viewer.setTexturedMesh(result.mesh);
+    ui.textureMs.textContent = `${result.engineMs.toFixed(0)} ms`;
+  } else if (result.status === 0) {
+    ui.textureMs.textContent = 'failed';
+    console.warn('dust3d: texturing failed', result.log);
+  }
 };
 engine.onError = (message) => setStatus(message, true);
 
@@ -113,6 +142,7 @@ function setDocument(next: EditorDocument) {
   parts.setDocument(doc);
   resetNext = true;
   frameNext = doc.snapshot.nodes.size ? 'once' : 'follow';
+  engine.setAssets(doc.assets);
   updateChrome();
   requestGenerate();
 }
@@ -176,6 +206,15 @@ function save() {
   updateChrome();
 }
 
+function textureToggled() {
+  ui.textureMs.textContent = '–';
+  if (ui.texture.checked) return scheduleTexture();
+  clearTimeout(textureTimer);
+  // Back to the vertex-coloured mesh: regenerate from the cache (cheap).
+  pending = false;
+  if (!inFlight) requestGenerate();
+}
+
 async function exportGlb() {
   if (!viewer.triangleCount) return setStatus('Nothing to export yet', true);
   download(await viewer.exportGlb(baseName()), `${baseName()}.glb`);
@@ -229,6 +268,7 @@ ui.modeAdd.onclick = () => setMode('add');
 ui.undo.onclick = () => doc.undo();
 ui.redo.onclick = () => doc.redo();
 ui.wireframe.onchange = () => (viewer.wireframe = ui.wireframe.checked);
+ui.texture.onchange = textureToggled;
 ui.help.onclick = () => ui.helpDialog.showModal();
 ui.select.onchange = () => ui.select.value && openUrl(ui.select.value);
 
@@ -282,6 +322,9 @@ window.addEventListener('keydown', (e) => {
       ui.wireframe.checked = !ui.wireframe.checked;
       viewer.wireframe = ui.wireframe.checked;
       return handled();
+    case 't':
+      ui.texture.checked = !ui.texture.checked;
+      return handled(), textureToggled();
     case 'm': return handled(), togglePartFlag('xMirrored');
     case 'b': return handled(), togglePartFlag('subdived');
     case 'u': return handled(), togglePartFlag('rounded');

@@ -47,6 +47,29 @@ if(NOT DUST3D_LOG)
     "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/quiet_debug.h>")
 endif()
 
+# The desktop app's texture generator, compiled unmodified against a stand-in for the
+# bit of Qt it uses (engine/qtshim). Copied first so its "model_mesh.h" and
+# "image_forever.h" includes find the stand-ins rather than the real app headers.
+# This library (shim, image store, imported models) is the only code that sees Qt names.
+set(APP_SOURCES ${DUST3D_ROOT}/application/sources)
+configure_file(${APP_SOURCES}/uv_map_generator.cc ${CMAKE_BINARY_DIR}/app/uv_map_generator.cc COPYONLY)
+configure_file(${APP_SOURCES}/uv_map_generator.h ${CMAKE_BINARY_DIR}/app/uv_map_generator.h COPYONLY)
+# And its .glb reader, for imported models.
+configure_file(${APP_SOURCES}/glb_reader.cc ${CMAKE_BINARY_DIR}/app/glb_reader.cc COPYONLY)
+configure_file(${APP_SOURCES}/glb_reader.h ${CMAKE_BINARY_DIR}/app/glb_reader.h COPYONLY)
+add_library(dust3d_texture STATIC
+  ${CMAKE_BINARY_DIR}/app/uv_map_generator.cc
+  ${CMAKE_BINARY_DIR}/app/glb_reader.cc
+  src/texture.cc
+  src/imported.cc)
+target_include_directories(dust3d_texture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/qtshim ${CMAKE_BINARY_DIR}/app
+  ${DUST3D_ROOT}/application/third_party/json)
+target_link_libraries(dust3d_texture PUBLIC dust3d_core)
+if(NOT DUST3D_LOG)
+  target_compile_options(dust3d_texture PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/quiet_debug.h>")
+endif()
+
 set(ENGINE_LINK_OPTIONS
   ${COMMON_FLAGS}
   --no-entry
@@ -67,7 +90,8 @@ set(ENGINE_LINK_OPTIONS
 # Browser build. The module's main runtime thread is a dedicated Web Worker
 # (src/engine/engine.worker.ts), never the page.
 add_executable(dust3d-engine src/engine.cc)
-target_link_libraries(dust3d-engine PRIVATE dust3d_core)
+target_include_directories(dust3d-engine PRIVATE src)
+target_link_libraries(dust3d-engine PRIVATE dust3d_texture)
 set_target_properties(dust3d-engine PROPERTIES SUFFIX ".mjs" RUNTIME_OUTPUT_DIRECTORY ${WEB_PUBLIC})
 target_link_options(dust3d-engine PRIVATE ${ENGINE_LINK_OPTIONS}
   -sENVIRONMENT=worker
@@ -78,7 +102,8 @@ target_link_options(dust3d-engine PRIVATE ${ENGINE_LINK_OPTIONS}
 
 # Node build of the same engine, for the headless model tests (tools/test-models.mjs).
 add_executable(dust3d-engine-node src/engine.cc)
-target_link_libraries(dust3d-engine-node PRIVATE dust3d_core)
+target_include_directories(dust3d-engine-node PRIVATE src)
+target_link_libraries(dust3d-engine-node PRIVATE dust3d_texture)
 set_target_properties(dust3d-engine-node PROPERTIES SUFFIX ".mjs"
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/node)
 target_link_options(dust3d-engine-node PRIVATE ${ENGINE_LINK_OPTIONS}

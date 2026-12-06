@@ -19,7 +19,10 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 | `src/editor/skeleton-view.ts` | The 2D skeleton editor (front and side profiles on one canvas) |
 | `src/editor/parts-panel.ts` | Parts list: colour, visibility, lock, mirror/subdivide/round/chamfer/disable |
 | `src/engine/` | Worker hosting the WASM engine, and the page-side client |
+| `src/document/assets.ts` | The .ds3 assets the engine needs: imported models (.glb) and images |
 | `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
+| `engine/src/texture.cc`, `imported.cc` | Texturing and imported models: the desktop app's `uv_map_generator.cc` and `glb_reader.cc`, compiled unmodified |
+| `engine/qtshim/` | Header-only stand-in for the bit of Qt those two files use (`QImage`, `QPainter`, `QColor`, …) |
 
 ## Setup
 
@@ -33,6 +36,7 @@ npm test                 # all of the below
 npm run test:snapshot    # XML and .ds3 round trips are lossless
 npm run test:models      # every test model generates (Node build of the engine)
 npm run test:incremental # edits regenerated from the cache match a cold rebuild
+npm run test:textures    # every test model UV-maps and textures (--png DIR writes the atlases)
 ```
 
 Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the desktop app).
@@ -50,6 +54,14 @@ Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the d
 - **Incremental regeneration.** The engine keeps upstream's `GeneratedCacheContext` across
   calls. Mark changed parts and components with `__dirty="true"` in the snapshot. Pass
   `resetCache` when the document is replaced.
+- **Textures come from the desktop's own code.** UV mapping and texture baking live in the
+  Qt application layer upstream (`application/sources/uv_map_generator.cc`), not the core. The
+  engine compiles that file, and the `.glb` reader for imported models, unmodified against
+  `engine/qtshim`, which implements only the Qt they call. Anything new upstream fails to
+  compile rather than misbehaving. The engine has no image codecs: JS decodes PNGs (with
+  `createImageBitmap` in the worker) and registers the pixels, and `QImage::fromData` looks
+  them up by their encoded bytes. Texturing runs on its own pthread once edits pause; the
+  vertex-coloured mesh shows meanwhile.
 - **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
   `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
   `-DDUST3D_LOG=ON` brings it back).

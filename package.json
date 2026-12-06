@@ -10,9 +10,10 @@
     "build:engine": "bash tools/build-engine.sh",
     "test:models": "node tools/test-models.ts",
     "fetch:models": "node tools/fetch-test-models.ts",
-    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts",
+    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts && npm run -s test:textures",
     "test:incremental": "node tools/test-incremental.ts",
-    "test:snapshot": "node tools/test-snapshot.ts"
+    "test:snapshot": "node tools/test-snapshot.ts",
+    "test:textures": "node tools/test-textures.ts"
   },
   "dependencies": {
     "three": "^0.187.0"

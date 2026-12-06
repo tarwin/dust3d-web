@@ -1,5 +1,7 @@
 // The Node build of the engine with a promise API, for tools and tests.
 import { join } from 'node:path';
+import { engineAssets } from '../src/document/assets.ts';
+import { decodePng } from './png.ts';
 
 export interface NodeResult {
   status: number;
@@ -9,8 +11,32 @@ export interface NodeResult {
   log: string;
 }
 
+export interface NodeImage {
+  width: number;
+  height: number;
+  rgba: Uint8Array;
+}
+
+export interface NodeTexture {
+  /** 1 ok, 3 stale, 0 failed */
+  status: number;
+  ms: number;
+  triangles: number;
+  uvs: Float32Array;
+  color: NodeImage;
+  normal: NodeImage;
+  orm: NodeImage;
+  emissive: NodeImage;
+  materialFlags: number;
+  log: string;
+}
+
 export interface NodeEngine {
   generate(xml: string, rootDirty: boolean): Promise<NodeResult>;
+  /** Textures the generation with this id (the latest one; see generate's return). */
+  texture(maxAtlasSize: number): Promise<NodeTexture>;
+  /** Registers a document's images and imported models (decoding the PNGs). */
+  loadAssets(assets: { name: string; data: Uint8Array }[]): void;
   resetCache(): void;
   close(): void;
 }
@@ -34,6 +60,32 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
     pending.get(id)!(r);
     pending.delete(id);
   };
+  const pendingTextures = new Map<number, (r: NodeTexture) => void>();
+  const image = (ptr: number, which: number): NodeImage => {
+    const width = engine._d3_result_image_width(ptr, which);
+    const height = engine._d3_result_image_height(ptr, which);
+    const at = engine._d3_result_image_rgba(ptr, which);
+    return { width, height, rgba: width ? engine.HEAPU8.slice(at, at + width * height * 4) : new Uint8Array(0) };
+  };
+  engine.onTextured = (id: number, ptr: number) => {
+    const uvCount = engine._d3_result_uv_float_count(ptr);
+    const uvAt = engine._d3_result_uvs(ptr) >>> 2;
+    const r: NodeTexture = {
+      status: engine._d3_result_ok(ptr),
+      ms: engine._d3_result_ms(ptr),
+      triangles: engine._d3_result_corner_count(ptr) / 3,
+      uvs: engine.HEAPF32.slice(uvAt, uvAt + uvCount),
+      color: image(ptr, 0),
+      normal: image(ptr, 1),
+      orm: image(ptr, 2),
+      emissive: image(ptr, 3),
+      materialFlags: engine._d3_result_material_flags(ptr),
+      log: engine.UTF8ToString(engine._d3_result_log(ptr)),
+    };
+    engine._d3_result_free(ptr);
+    pendingTextures.get(id)!(r);
+    pendingTextures.delete(id);
+  };
   // Emscripten unrefs its pthread workers under Node; keep the loop alive meanwhile.
   const keepAlive = setInterval(() => {}, 1000);
   let nextId = 1;
@@ -45,6 +97,41 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
       engine._d3_generate(id, ptr, rootDirty ? 1 : 0);
       engine._free(ptr);
       return p;
+    },
+    texture(maxAtlasSize) {
+      const id = nextId - 1;
+      const p = new Promise<NodeTexture>((resolve) => pendingTextures.set(id, resolve));
+      engine._d3_texture(id, maxAtlasSize);
+      return p;
+    },
+    loadAssets(assets) {
+      const copy = (bytes: Uint8Array) => {
+        const ptr = engine._malloc(bytes.length);
+        engine.HEAPU8.set(bytes, ptr);
+        return ptr;
+      };
+      engine._d3_clear_assets();
+      const { models, images, embedded } = engineAssets(assets);
+      for (const { id, glb } of models) {
+        const [idPtr, data] = [engine.stringToNewUTF8(id), copy(glb)];
+        engine._d3_add_model(idPtr, data, glb.length);
+        engine._free(data);
+        engine._free(idPtr);
+      }
+      for (const encoded of embedded) {
+        const image = decodePng(encoded);
+        const [enc, rgba] = [copy(encoded), copy(image.rgba)];
+        engine._d3_add_decoded_image(enc, encoded.length, rgba, image.width, image.height);
+        engine._free(enc);
+        engine._free(rgba);
+      }
+      for (const { id, encoded } of images) {
+        const image = decodePng(encoded);
+        const [idPtr, rgba] = [engine.stringToNewUTF8(id), copy(image.rgba)];
+        engine._d3_add_image(idPtr, rgba, image.width, image.height);
+        engine._free(rgba);
+        engine._free(idPtr);
+      }
     },
     resetCache: () => engine._d3_reset_cache(),
     close: () => clearInterval(keepAlive),

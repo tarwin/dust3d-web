@@ -1,6 +1,6 @@
 // Page-side handle on the engine worker.
 
-import type { FromEngine, MeshBuffers, ToEngine } from './protocol.ts';
+import type { FromEngine, MeshBuffers, TexturedMesh, ToEngine } from './protocol.ts';
 
 export interface GenerateResult {
   id: number;
@@ -13,11 +13,21 @@ export interface GenerateResult {
   mesh: MeshBuffers;
 }
 
+export interface TextureResult {
+  /** the generation the texture belongs to */
+  id: number;
+  status: 0 | 1 | 3;
+  engineMs: number;
+  log: string;
+  mesh?: TexturedMesh;
+}
+
 export class EngineClient {
   readonly ready: Promise<{ threads: number }>;
   /** Called with each finished generation. Superseded requests never report. */
   onResult?: (result: GenerateResult) => void;
   onError?: (message: string) => void;
+  onTexture?: (result: TextureResult) => void;
 
   private worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'dust3d-engine' });
   private nextId = 1;
@@ -31,6 +41,8 @@ export class EngineClient {
         else if (message.type === 'error') {
           reject(new Error(message.message));
           this.onError?.(message.message);
+        } else if (message.type === 'texture') {
+          this.onTexture?.({ id: message.id, status: message.status, engineMs: message.ms, log: message.log, mesh: message.mesh });
         } else if (message.type === 'result') {
           const sent = this.sentAt.get(message.id) ?? performance.now();
           // Anything sent before this one was superseded in the worker's queue.
@@ -63,6 +75,16 @@ export class EngineClient {
     this.sentAt.set(id, performance.now());
     this.send({ type: 'generate', id, xml, rootDirty: options.rootDirty ?? true, resetCache: options.resetCache });
     return id;
+  }
+
+  /** A document's .ds3 assets (imported models, images). Send before its first generate. */
+  setAssets(assets: { name: string; data: Uint8Array }[]) {
+    this.send({ type: 'setAssets', assets: assets.map(({ name, data }) => ({ name, data })) });
+  }
+
+  /** UV-unwrap and texture generation `id`'s mesh (skipped, status 3, if no longer the latest). */
+  texture(id: number, maxAtlasSize = 2048) {
+    this.send({ type: 'texture', id, maxAtlasSize });
   }
 
   setSmoothShadingAngle(degrees: number) {

@@ -4,15 +4,31 @@
 // on a pthread (engine.cc), so this thread stays free to service them.
 //
 // Requests are coalesced: while one generation runs, newer snapshots replace the
-// queued one, so the UI never waits behind stale edits.
+// queued one, so the UI never waits behind stale edits. Texturing runs on its own
+// pthread after a mesh, on request; the engine skips it if a newer mesh exists.
 
-import type { FromEngine, ToEngine } from './protocol.ts';
+import { engineAssets } from '../document/assets.ts';
+import type { FromEngine, RgbaImage, TexturedMesh, ToEngine } from './protocol.ts';
 
 declare const self: DedicatedWorkerGlobalScope;
 
 interface EngineModule {
   HEAPF32: Float32Array;
+  HEAPU8: Uint8Array;
   onGenerated?: (id: number, ptr: number) => void;
+  onTextured?: (id: number, ptr: number) => void;
+  _malloc(size: number): number;
+  _d3_texture(id: number, maxAtlasSize: number): void;
+  _d3_add_image(idPtr: number, rgba: number, width: number, height: number): void;
+  _d3_add_decoded_image(encoded: number, encodedSize: number, rgba: number, width: number, height: number): void;
+  _d3_add_model(idPtr: number, glb: number, size: number): void;
+  _d3_clear_assets(): void;
+  _d3_result_uv_float_count(r: number): number;
+  _d3_result_uvs(r: number): number;
+  _d3_result_material_flags(r: number): number;
+  _d3_result_image_width(r: number, which: number): number;
+  _d3_result_image_height(r: number, which: number): number;
+  _d3_result_image_rgba(r: number, which: number): number;
   stringToNewUTF8(s: string): number;
   UTF8ToString(ptr: number): string;
   _free(ptr: number): void;
@@ -37,6 +53,9 @@ let engine: EngineModule | undefined;
 let running = false;
 let queued: Extract<ToEngine, { type: 'generate' }> | undefined;
 let resetPending = false;
+// Generation waits while a document's assets are decoded (its imported models are
+// part of the mesh).
+let assetsLoading: Promise<void> | undefined;
 
 // Copies a float range out of the (shared, growable) heap into a plain buffer that
 // can be transferred to the page. Read HEAPF32 each time: it is replaced on growth.
@@ -46,7 +65,7 @@ function copyFloats(ptr: number, count: number): Float32Array {
 }
 
 function pump() {
-  if (!engine || running || !queued) return;
+  if (!engine || running || !queued || assetsLoading) return;
   const request = queued;
   queued = undefined;
   running = true;
@@ -59,16 +78,107 @@ function pump() {
   engine._free(xml);
 }
 
+function meshOf(r: number) {
+  const e = engine!;
+  const corners = e._d3_result_corner_count(r);
+  return {
+    positions: copyFloats(e._d3_result_positions(r), corners * 3),
+    normals: copyFloats(e._d3_result_normals(r), corners * 3),
+    colors: copyFloats(e._d3_result_colors(r), corners * 4),
+    edges: copyFloats(e._d3_result_edges(r), e._d3_result_edge_float_count(r)),
+  };
+}
+
+function imageOf(r: number, which: number): RgbaImage | undefined {
+  const e = engine!;
+  const width = e._d3_result_image_width(r, which);
+  const height = e._d3_result_image_height(r, which);
+  if (!width || !height) return undefined;
+  const at = e._d3_result_image_rgba(r, which);
+  return { width, height, data: new Uint8ClampedArray(e.HEAPU8.slice(at, at + width * height * 4).buffer) };
+}
+
+function onTextured(id: number, r: number) {
+  const e = engine!;
+  try {
+    const status = e._d3_result_ok(r) as 0 | 1 | 3;
+    let mesh: TexturedMesh | undefined;
+    const transfer: Transferable[] = [];
+    const color = status === 1 ? imageOf(r, 0) : undefined;
+    if (color) {
+      const flags = e._d3_result_material_flags(r);
+      mesh = {
+        ...meshOf(r),
+        uvs: copyFloats(e._d3_result_uvs(r), e._d3_result_uv_float_count(r)),
+        color,
+        normal: imageOf(r, 1),
+        orm: imageOf(r, 2),
+        hasMetalness: !!(flags & 1),
+        hasRoughness: !!(flags & 2),
+        hasOcclusion: !!(flags & 4),
+        alpha: !!(flags & 8),
+      };
+      transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.edges.buffer, mesh.uvs.buffer);
+      for (const image of [mesh.color, mesh.normal, mesh.orm]) if (image) transfer.push(image.data.buffer);
+    }
+    post({ type: 'texture', id, status: mesh ? 1 : status === 1 ? 0 : status, ms: e._d3_result_ms(r), log: e.UTF8ToString(e._d3_result_log(r)), mesh }, transfer);
+  } finally {
+    e._d3_result_free(r);
+  }
+}
+
+async function decode(bytes: Uint8Array): Promise<{ width: number; height: number; rgba: Uint8ClampedArray } | undefined> {
+  try {
+    const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>]), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return { width: canvas.width, height: canvas.height, rgba: context.getImageData(0, 0, canvas.width, canvas.height).data };
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadAssets(assets: { name: string; data: Uint8Array }[]) {
+  const e = engine!;
+  const { models, images, embedded } = engineAssets(assets);
+  const [decodedEmbedded, decodedImages] = await Promise.all([
+    Promise.all(embedded.map(decode)),
+    Promise.all(images.map((image) => decode(image.encoded))),
+  ]);
+  const copy = (bytes: Uint8Array | Uint8ClampedArray) => {
+    const ptr = e._malloc(bytes.length);
+    e.HEAPU8.set(bytes, ptr);
+    return ptr;
+  };
+  const free = (...ptrs: number[]) => ptrs.forEach((ptr) => e._free(ptr));
+  e._d3_clear_assets();
+  for (const { id, glb } of models) {
+    const [idPtr, data] = [e.stringToNewUTF8(id), copy(glb)];
+    e._d3_add_model(idPtr, data, glb.length);
+    free(idPtr, data);
+  }
+  embedded.forEach((encoded, i) => {
+    const image = decodedEmbedded[i];
+    if (!image) return;
+    const [enc, rgba] = [copy(encoded), copy(image.rgba)];
+    e._d3_add_decoded_image(enc, encoded.length, rgba, image.width, image.height);
+    free(enc, rgba);
+  });
+  images.forEach(({ id }, i) => {
+    const image = decodedImages[i];
+    if (!image) return;
+    const [idPtr, rgba] = [e.stringToNewUTF8(id), copy(image.rgba)];
+    e._d3_add_image(idPtr, rgba, image.width, image.height);
+    free(idPtr, rgba);
+  });
+}
+
 function onGenerated(id: number, r: number) {
   const e = engine!;
   try {
-    const corners = e._d3_result_corner_count(r);
-    const mesh = {
-      positions: copyFloats(e._d3_result_positions(r), corners * 3),
-      normals: copyFloats(e._d3_result_normals(r), corners * 3),
-      colors: copyFloats(e._d3_result_colors(r), corners * 4),
-      edges: copyFloats(e._d3_result_edges(r), e._d3_result_edge_float_count(r)),
-    };
+    const mesh = meshOf(r);
     post(
       {
         type: 'result',
@@ -99,8 +209,27 @@ self.onmessage = (event: MessageEvent<ToEngine>) => {
     case 'setSmoothShadingAngle':
       engine?._d3_set_smooth_shading_angle(message.degrees);
       break;
+    case 'setAssets': {
+      // Sent before the new document's first generation; that waits for this.
+      const previous = assetsLoading ?? Promise.resolve();
+      const loading = previous.then(() => engineReady).then(() => loadAssets(message.assets));
+      assetsLoading = loading;
+      loading
+        .catch((error) => console.error('dust3d: loading assets failed', error))
+        .finally(() => {
+          if (assetsLoading === loading) assetsLoading = undefined;
+          pump();
+        });
+      break;
+    }
+    case 'texture':
+      engine?._d3_texture(message.id, message.maxAtlasSize);
+      break;
   }
 };
+
+let markReady!: () => void;
+const engineReady = new Promise<void>((resolve) => (markReady = resolve));
 
 async function start() {
   if (!self.crossOriginIsolated) {
@@ -111,6 +240,8 @@ async function start() {
   const { default: createEngine } = await import(/* @vite-ignore */ url);
   engine = (await createEngine()) as EngineModule;
   engine.onGenerated = onGenerated;
+  engine.onTextured = onTextured;
+  markReady();
   post({ type: 'ready', threads: navigator.hardwareConcurrency });
   pump();
 }

@@ -1,9 +1,23 @@
-// Three.js preview of the generated mesh: smooth-shaded body with vertex colours,
-// plus the quad/triangle face edges Dust3D draws as its wireframe.
+// Three.js preview of the generated mesh: smooth-shaded body with vertex colours (or,
+// once the engine has textured it, the UV-mapped mesh and its texture maps), plus the
+// quad/triangle face edges Dust3D draws as its wireframe.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { MeshBuffers } from './engine/protocol.ts';
+import type { MeshBuffers, RgbaImage, TexturedMesh } from './engine/protocol.ts';
+
+function dataTexture(image: RgbaImage, colorSpace: THREE.ColorSpace): THREE.DataTexture {
+  const texture = new THREE.DataTexture(image.data, image.width, image.height, THREE.RGBAFormat);
+  texture.colorSpace = colorSpace;
+  // rows come top first, which is glTF's (and Dust3D's) UV origin
+  texture.flipY = false;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
@@ -18,6 +32,10 @@ export class Viewer {
   private container: HTMLElement;
   /** Re-aim at each new mesh until the user moves the camera. */
   private autoFrame = false;
+  private plainMaterial: THREE.MeshStandardMaterial;
+  private texturedMaterial?: THREE.MeshStandardMaterial;
+  /** Whether a textured mesh is showing (else vertex colours). */
+  textured = false;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -38,18 +56,16 @@ export class Viewer {
     this.grid = new THREE.GridHelper(4, 40, 0x4a505c, 0x343842);
     this.scene.add(this.grid);
 
-    this.body = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.8,
-        metalness: 0,
-        // keep the edge lines on top of the faces they bound
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
-      }),
-    );
+    this.plainMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.8,
+      metalness: 0,
+      // keep the edge lines on top of the faces they bound
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    this.body = new THREE.Mesh(new THREE.BufferGeometry(), this.plainMaterial);
     this.edges = new THREE.LineSegments(
       new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: 0x0b0d12, transparent: true, opacity: 0.45 }),
@@ -67,13 +83,22 @@ export class Viewer {
     this.resize();
   }
 
-  /** The generated mesh as a binary glTF (geometry and vertex colours). */
+  /**
+   * The generated mesh as a binary glTF: with UVs and the texture maps when the
+   * textured mesh is showing, else with vertex colours.
+   */
   async exportGlb(name: string): Promise<ArrayBuffer> {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
-    const mesh = new THREE.Mesh(
-      this.body.geometry,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }),
-    );
+    let material: THREE.MeshStandardMaterial;
+    if (this.textured && this.texturedMaterial) {
+      material = this.texturedMaterial.clone();
+      material.polygonOffset = false;
+    } else {
+      material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
+    }
+    const geometry = this.body.geometry.clone();
+    if (this.textured) geometry.deleteAttribute('color'); // the texture carries the colour
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
     const result = await new GLTFExporter().parseAsync(mesh, { binary: true });
     return result as ArrayBuffer;
@@ -95,6 +120,51 @@ export class Viewer {
    */
   setMesh(mesh: MeshBuffers, { frame }: { frame?: 'once' | 'follow' } = {}) {
     if (frame === 'follow') this.autoFrame = true;
+    this.setGeometry(mesh);
+    this.body.material = this.plainMaterial;
+    this.textured = false;
+
+    if (frame === 'once' || this.autoFrame) this.frameModel();
+    this.requestRender();
+  }
+
+  /** Swap in the UV-mapped mesh and its texture maps (for the mesh last set). */
+  setTexturedMesh(mesh: TexturedMesh) {
+    this.setGeometry(mesh);
+    (this.body.geometry as THREE.BufferGeometry).setAttribute('uv', new THREE.BufferAttribute(mesh.uvs, 2));
+    this.disposeTextured();
+    const material = new THREE.MeshStandardMaterial({
+      map: dataTexture(mesh.color, THREE.SRGBColorSpace),
+      roughness: mesh.orm && mesh.hasRoughness ? 1 : 0.8,
+      metalness: mesh.orm && mesh.hasMetalness ? 1 : 0,
+      transparent: mesh.alpha,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    if (mesh.normal) material.normalMap = dataTexture(mesh.normal, THREE.NoColorSpace);
+    if (mesh.orm) {
+      const orm = dataTexture(mesh.orm, THREE.NoColorSpace);
+      if (mesh.hasRoughness) material.roughnessMap = orm;
+      if (mesh.hasMetalness) material.metalnessMap = orm;
+      if (mesh.hasOcclusion) material.aoMap = orm;
+    }
+    this.texturedMaterial = material;
+    this.body.material = material;
+    this.textured = true;
+    this.requestRender();
+  }
+
+  private disposeTextured() {
+    const material = this.texturedMaterial;
+    if (!material) return;
+    const maps = new Set([material.map, material.normalMap, material.roughnessMap, material.metalnessMap, material.aoMap]);
+    for (const map of maps) map?.dispose();
+    material.dispose();
+    this.texturedMaterial = undefined;
+  }
+
+  private setGeometry(mesh: MeshBuffers) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
@@ -107,9 +177,6 @@ export class Viewer {
     lines.setAttribute('position', new THREE.BufferAttribute(mesh.edges, 3));
     this.edges.geometry.dispose();
     this.edges.geometry = lines;
-
-    if (frame === 'once' || this.autoFrame) this.frameModel();
-    this.requestRender();
   }
 
   private frameModel() {
