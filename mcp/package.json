@@ -1,0 +1,28 @@
+{
+  "name": "dust3d-web-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets AI agents (Claude Code and others) build, check and export 3D models in Dust3D Web, the browser build of Dust3D",
+  "keywords": ["mcp", "model-context-protocol", "dust3d", "3d", "modeling", "rigging", "gltf", "claude"],
+  "license": "MIT",
+  "author": "Tarwin Stroh-Spijer",
+  "homepage": "https://dust3d.tarwin.art",
+  "repository": { "type": "git", "url": "git+https://github.com/tarwin/dust3d-web.git", "directory": "mcp" },
+  "type": "module",
+  "bin": { "dust3d-web-mcp": "dist/dust3d-web-mcp.js" },
+  "files": ["dist", "guide", "examples", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p .",
+    "prepublishOnly": "tsc -p . && node build.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "esbuild": "0.28.2",
+    "typescript": "^7.0.2",
+    "ws": "8.23.1",
+    "zod": "^4.6.7"
+  }
+}

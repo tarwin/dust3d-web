@@ -141,6 +141,16 @@ export class EditorDocument {
     }
   }
 
+  /** Replaces the whole model (an agent's rebuild) as one undo step. */
+  replaceSnapshot(next: Snapshot) {
+    this.endGesture();
+    this.edit(() => {
+      this.snapshot = next;
+      if (this.snapshot.rootComponent.children === undefined) this.snapshot.rootComponent.children = '';
+      this.touch();
+    });
+  }
+
   /** Start a continuous edit (a drag): its updates become one undo step at endGesture(). */
   beginGesture() {
     if (this.gestureBase) return;
@@ -454,6 +464,17 @@ export class EditorDocument {
     this.addedAssets.add(name);
     this.emit('assets');
     return id;
+  }
+
+  /** Adds assets made elsewhere (a compiled spec's images/<id>.png, models/<id>.glb). Not an undo step. */
+  addAssets(assets: { name: string; data: Uint8Array }[]) {
+    if (!assets.length) return;
+    for (const { name, data } of assets) {
+      if (this.assets.some((a) => a.name === name)) continue;
+      this.assets.push({ name, type: 'asset', data });
+      this.addedAssets.add(name);
+    }
+    this.emit('assets');
   }
 
   private usedAssetIds(): Set<string> {

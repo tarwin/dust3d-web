@@ -41,6 +41,28 @@ body {
 .spacer { flex: 1; }
 .group { display: flex; gap: 4px; }
 .doc-title { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30ch; }
+.agent-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); box-shadow: inset 0 0 0 1px var(--muted); }
+.agent-searching .agent-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); animation: agent-pulse 1.4s ease-in-out infinite; }
+.agent-connected .agent-dot { background: #4cc38a; box-shadow: none; }
+.agent-connected.agent-busy .agent-dot { background: var(--accent); animation: agent-pulse 0.7s ease-in-out infinite; }
+.agent-dialog { max-width: 620px; }
+.agent-dialog .lead { margin: 0 0 14px; line-height: 1.5; color: var(--muted); }
+.agent-dialog h3 { margin: 16px 0 8px; font-size: 13px; }
+.agent-dialog ol, .agent-dialog ul { margin: 0; padding-left: 20px; line-height: 1.5; }
+.agent-dialog li + li { margin-top: 6px; }
+.agent-dialog code { font-size: 12px; background: var(--panel-2); padding: 1px 4px; border-radius: 4px; }
+.agent-switch { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
+.agent-switch .agent-dot { width: 10px; height: 10px; flex: none; }
+.agent-state { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.agent-state span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.agent-switch .primary { flex: none; min-width: 84px; font-weight: 600; }
+.agent-switch .primary[aria-pressed="false"] { background: var(--accent); border-color: var(--accent); color: #1b1d22; }
+.command { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.command code { flex: 1; padding: 6px 8px; overflow-x: auto; white-space: nowrap; user-select: all; }
+.agent-dialog .credit { margin: 16px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+@keyframes agent-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .agent-dot { animation: none !important; } }
 .field { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 
 select, button {

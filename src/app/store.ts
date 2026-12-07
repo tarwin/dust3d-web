@@ -44,6 +44,13 @@ export const state = reactive({
   referenceOpacity: 0.5,
   dropHint: false,
   helpOpen: false,
+  agentOpen: false,
+
+  /** the link to the dust3d-web MCP server (src/agent/link.ts) */
+  agent: 'off' as 'off' | 'searching' | 'connected',
+  agentDetail: '',
+  /** the tool an agent is running, if any */
+  agentActivity: '',
 
   animationTypes: {} as Record<string, AnimationTypeInfo>,
   /** the animation being previewed (and edited) */

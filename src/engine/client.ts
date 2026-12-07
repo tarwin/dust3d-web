@@ -32,6 +32,16 @@ export interface TextureResult {
   mesh?: TexturedMesh;
 }
 
+export interface ProbeResult {
+  status: 0 | 1 | 2;
+  engineMs: number;
+  log: string;
+  /** xyz per triangle corner */
+  positions: Float32Array;
+  /** the core's SEAM_REPORT lines (see src/agent/seams.ts) */
+  seams: string;
+}
+
 export class EngineClient {
   readonly ready: Promise<{ threads: number; animationTypes: Record<string, AnimationTypeInfo> }>;
   /** Called with each finished generation. Superseded requests never report. */
@@ -44,6 +54,8 @@ export class EngineClient {
   private sentAt = new Map<number, number>();
   private nextJob = 1;
   private animationCallbacks = new Map<number, (result: AnimationResult) => void>();
+  private nextProbe = 1;
+  private probeCallbacks = new Map<number, (result: ProbeResult) => void>();
 
   constructor() {
     this.ready = new Promise((resolve, reject) => {
@@ -54,6 +66,11 @@ export class EngineClient {
           const callback = this.animationCallbacks.get(message.job);
           this.animationCallbacks.delete(message.job);
           callback?.({ job: message.job, status: message.status, engineMs: message.ms, log: message.log, clip: message.clip });
+        }
+        else if (message.type === 'probe') {
+          const callback = this.probeCallbacks.get(message.id);
+          this.probeCallbacks.delete(message.id);
+          callback?.({ status: message.status, engineMs: message.ms, log: message.log, positions: message.positions, seams: message.seams });
         }
         else if (message.type === 'error') {
           reject(new Error(message.message));
@@ -110,6 +127,18 @@ export class EngineClient {
     const job = this.nextJob++;
     const result = new Promise<AnimationResult>((resolve) => this.animationCallbacks.set(job, resolve));
     this.send({ type: 'animate', id, job, animationType, params });
+    return result;
+  }
+
+  /**
+   * Generate a snapshot XML from scratch, in a cache of its own, for measuring (seams,
+   * mesh checks): the live document's cache, previews and texture are untouched. Uses the
+   * assets last sent with setAssets. Queued behind the live generation.
+   */
+  probe(xml: string): Promise<ProbeResult> {
+    const id = this.nextProbe++;
+    const result = new Promise<ProbeResult>((resolve) => this.probeCallbacks.set(id, resolve));
+    this.send({ type: 'probe', id, xml });
     return result;
   }
 

@@ -11,6 +11,7 @@ import { type EditMode, SkeletonView, isTyping } from '../editor/skeleton-view.t
 import type { GenerateResult } from '../engine/client.ts';
 import type { MeshBuffers } from '../engine/protocol.ts';
 import { referenceImageBytes } from '../files.ts';
+import type { AgentLink } from '../agent/link.ts';
 import { rigTemplates } from '../rig-templates.ts';
 import { toThreeClip, Viewer } from '../viewer.ts';
 import { app, docRef, selectedEdgeIds, setStatus, state } from './store.ts';
@@ -103,6 +104,8 @@ function requestGenerate() {
     app.viewer?.setMesh(emptyMesh());
     state.stats.triangles = '0';
     setStatus('Empty document');
+    lastResult = { status: 1, log: '', mesh: emptyMesh() };
+    settled();
     return;
   }
   inFlight = true;
@@ -142,8 +145,12 @@ engine.onResult = (result: GenerateResult) => {
   const status = ['Generation failed', 'Up to date', 'Some parts failed to build'][result.status];
   setStatus(result.log ? `${status}: ${result.log}` : status, result.status !== 1);
   if (result.status === 0) resetNext = true; // the engine dropped its cache
+  lastResult = { status: result.status, log: result.log, mesh: result.mesh };
   if (pending) requestGenerate();
-  else scheduleTexture();
+  else {
+    scheduleTexture();
+    settled();
+  }
 };
 
 engine.onTexture = (result) => {
@@ -156,10 +163,12 @@ engine.onTexture = (result) => {
     app.rigged = app.viewer!.riggedMesh;
     state.riggedRev++;
     state.stats.texture = `${result.engineMs.toFixed(0)} ms`;
+    for (const resolve of riggedWaiters.splice(0)) resolve();
     if (result.mesh.rigError) setStatus(`Rig: ${result.mesh.rigError}`, true);
     else if (rigType() !== 'None' && !result.mesh.rig) setStatus('Rig: assign bones to edges to rig the model', true);
     void updatePreview();
   } else if (result.status === 0) {
+    for (const resolve of riggedWaiters.splice(0)) resolve();
     showHeldMesh();
     state.stats.texture = 'failed';
     console.warn('dust3d: texturing failed', result.log);
@@ -171,6 +180,120 @@ thumbnails.onChange = () => state.thumbRev++;
 function emptyMesh() {
   const none = new Float32Array(0);
   return { positions: none, normals: none, colors: none, edges: none };
+}
+
+// ---------------------------------------------------------------------------------
+// For the agent link (src/agent): waiting for results, and the document without dialogs
+
+let lastResult: { status: 0 | 1 | 2; log: string; mesh: MeshBuffers } | undefined;
+let settleWaiters: (() => void)[] = [];
+const riggedWaiters: (() => void)[] = [];
+
+function settled() {
+  for (const resolve of settleWaiters.splice(0)) resolve();
+}
+
+export const agentHost = {
+  doc,
+  rigType,
+  /** The generation of the document as it is now (after any edits queued before the call). */
+  async mesh(): Promise<{ status: 0 | 1 | 2; log: string; mesh: MeshBuffers }> {
+    // let the change listeners queue their generation first
+    await Promise.resolve();
+    if (inFlight || pending || !lastResult) {
+      const wait = new Promise<void>((resolve) => settleWaiters.push(resolve));
+      if (!inFlight && !pending) requestGenerate(); // nothing generated yet (a new, empty document)
+      let timer = 0;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('the generation did not finish within 5 minutes')), 300_000);
+      });
+      try {
+        await Promise.race([wait, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return lastResult!;
+  },
+  /** The rigged mesh of the current generation, if the document rigs (waits for texturing, up to timeoutMs). */
+  async rigged(timeoutMs = 20000): Promise<{ positions: Float32Array; rig: import('../engine/protocol.ts').RigData; colors?: Float32Array } | undefined> {
+    await agentHost.mesh();
+    if (rigType() === 'None') return undefined;
+    if (texturedId !== latestMeshId) {
+      if (!state.texture) scheduleTexture();
+      await Promise.race([new Promise<void>((resolve) => riggedWaiters.push(resolve)), new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+    }
+    return app.viewer?.riggedMesh;
+  },
+  /** Generates an animation clip on the current rig. */
+  async clip(animationId: string) {
+    const animation = doc().snapshot.animations.get(animationId);
+    if (!animation) throw new Error(`no animation ${animationId}`);
+    const rigged = await agentHost.rigged();
+    if (!rigged) throw new Error('the model is not rigged (no rig type, or no bones assigned)');
+    const { id: _id, name: _name, type, ...params } = animation;
+    const result = await engine.animate(texturedId, type, params);
+    if (result.status !== 1 || !result.clip) throw new Error(`animation failed: ${result.log || 'the model changed'}`);
+    return { clip: result.clip, rig: rigged.rig, positions: rigged.positions };
+  },
+  /** Replaces the open document, unsaved changes or not (the caller asks first). */
+  replaceDocument(next: EditorDocument) {
+    state.example = '';
+    setDocument(next);
+  },
+  /** The model as .glb bytes (rigged, with every animation, or only animationId's). */
+  async glb(animationId?: string): Promise<Uint8Array> {
+    await agentHost.mesh();
+    const viewer = app.viewer!;
+    if (!viewer.triangleCount) throw new Error('nothing to export: the mesh is empty');
+    const clips = [];
+    const only = animationId ? doc().snapshot.animations.get(animationId) : undefined;
+    if (animationId && !only) throw new Error(`no animation ${animationId}`);
+    const rigged = await agentHost.rigged();
+    if (rigged) {
+      for (const animation of only ? [only] : doc().snapshot.animations.values()) {
+        const { id: _id, name, type, ...params } = animation;
+        const result = await engine.animate(texturedId, type, params);
+        if (result.status === 1 && result.clip) clips.push(toThreeClip(name, rigged.rig, result.clip));
+        else throw new Error(`animation ${name} failed: ${result.log || 'the model changed'}`);
+      }
+    }
+    return new Uint8Array(await viewer.exportGlb(baseName(), clips));
+  },
+  /** Marks the document saved (its .ds3 was written by the agent). */
+  markSaved() {
+    state.rev++;
+    updateChrome();
+  },
+};
+
+let agentLink: AgentLink | undefined;
+
+/** Turns the agent link on or off (remembered). */
+export async function setAgentLink(on: boolean) {
+  if (!agentLink) {
+    if (!on) return;
+    state.agent = 'searching';
+    const { AgentLink } = await import('../agent/link.ts'); // only for those who use it
+    agentLink ??= new AgentLink({
+      ...agentHost,
+      probe: (xml) => engine.probe(xml),
+      animationTypes: () => state.animationTypes,
+    });
+    agentLink.onStatus = (status, detail) => {
+      state.agent = status;
+      state.agentDetail = detail;
+    };
+    agentLink.onActivity = (tool) => {
+      state.agentActivity = tool ?? '';
+      if (tool) setStatus(`Agent: ${tool.replace(/_/g, ' ')}…`);
+    };
+  }
+  // a hot-replaced controller must not leave its link connected (development)
+  import.meta.hot?.dispose(() => agentLink?.stop());
+  localStorage.setItem('dust3d.agent', on ? '1' : '0');
+  if (on) agentLink.start();
+  else agentLink.stop();
 }
 
 // ---------------------------------------------------------------------------------
@@ -390,7 +513,7 @@ export function assignSelectedEdges(): boolean {
 
 function onKeyDown(e: KeyboardEvent) {
   state.orbit = e.altKey;
-  if (isTyping(e) || state.helpOpen) return;
+  if (isTyping(e) || state.helpOpen || state.agentOpen) return;
   const d = doc();
   const skeleton = app.skeleton!;
   const mod = e.metaKey || e.ctrlKey;
@@ -536,7 +659,10 @@ export async function start(panes: { skeleton: HTMLElement; viewport: HTMLElemen
     .catch(() => []);
   state.examples = paths;
 
-  const initial = new URLSearchParams(location.search).get('model') ?? paths.find((p) => p.includes('camel'));
+  const params = new URLSearchParams(location.search);
+  if (params.has('agent') || localStorage.getItem('dust3d.agent') === '1') void setAgentLink(true);
+
+  const initial = params.get('model') ?? (params.has('agent') ? undefined : paths.find((p) => p.includes('camel')));
   if (initial) await openExample(initial);
   else {
     setStatus('Ready');

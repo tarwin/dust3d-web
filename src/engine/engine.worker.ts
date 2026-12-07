@@ -22,6 +22,9 @@ interface EngineModule {
   HEAPU32: Uint32Array;
   HEAPU8: Uint8Array;
   onGenerated?: (id: number, ptr: number) => void;
+  onProbed?: (id: number, ptr: number) => void;
+  _d3_probe(id: number, xmlPtr: number): void;
+  _d3_result_seams(r: number): number;
   onTextured?: (id: number, ptr: number) => void;
   onAnimated?: (job: number, ptr: number) => void;
   _d3_add_rig_template(xml: number): number;
@@ -75,6 +78,7 @@ const post = (message: FromEngine, transfer: Transferable[] = []) => self.postMe
 let engine: EngineModule | undefined;
 let running = false;
 let queued: Extract<ToEngine, { type: 'generate' }> | undefined;
+const probes: Extract<ToEngine, { type: 'probe' }>[] = [];
 let resetPending = false;
 // Generation waits while a document's assets are decoded (its imported models are
 // part of the mesh).
@@ -88,7 +92,17 @@ function copyFloats(ptr: number, count: number): Float32Array {
 }
 
 function pump() {
-  if (!engine || running || !queued || assetsLoading) return;
+  if (!engine || running || assetsLoading) return;
+  // Probes wait for the live generation (both write the core's seam report)
+  if (!queued) {
+    const probe = probes.shift();
+    if (!probe) return;
+    running = true;
+    const xml = engine.stringToNewUTF8(probe.xml);
+    engine._d3_probe(probe.id, xml);
+    engine._free(xml);
+    return;
+  }
   const request = queued;
   queued = undefined;
   running = true;
@@ -238,6 +252,29 @@ function previewsOf(r: number): ComponentPreviews {
   };
 }
 
+function onProbed(id: number, r: number) {
+  const e = engine!;
+  try {
+    const positions = copyFloats(e._d3_result_positions(r), e._d3_result_corner_count(r) * 3);
+    post(
+      {
+        type: 'probe',
+        id,
+        status: e._d3_result_ok(r) as 0 | 1 | 2,
+        ms: e._d3_result_ms(r),
+        log: e.UTF8ToString(e._d3_result_log(r)),
+        positions,
+        seams: e.UTF8ToString(e._d3_result_seams(r)),
+      },
+      [positions.buffer],
+    );
+  } finally {
+    e._d3_result_free(r);
+    running = false;
+    pump();
+  }
+}
+
 function onGenerated(id: number, r: number) {
   const e = engine!;
   try {
@@ -269,6 +306,10 @@ self.onmessage = (event: MessageEvent<ToEngine>) => {
       // A reset must not be lost when its request is superseded by a newer one.
       if (message.resetCache) resetPending = true;
       queued = message;
+      pump();
+      break;
+    case 'probe':
+      probes.push(message);
       pump();
       break;
     case 'setSmoothShadingAngle':
@@ -314,6 +355,7 @@ async function start() {
   const { default: createEngine } = await import(/* @vite-ignore */ url);
   engine = (await createEngine()) as EngineModule;
   engine.onGenerated = onGenerated;
+  engine.onProbed = onProbed;
   engine.onTextured = onTextured;
   engine.onAnimated = onAnimated;
   for (const xml of rigTemplates) {

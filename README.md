@@ -123,6 +123,32 @@ pnpm deploy:draft   # same, to a preview URL instead
   `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
   `-DDUST3D_LOG=ON` brings it back).
 
+## Agents (MCP)
+
+An AI agent (Claude Code, or any MCP client) can build models here through the
+[`dust3d-web-mcp`](mcp/) server: it writes a JSON spec of parts, the open tab compiles and
+generates it, and the agent gets views, seam scores and checks back, tunes the joins,
+and exports .glb or .ds3. Every agent change is one undo step in the editor.
+
+```sh
+claude mcp add dust3d-web -- npx -y dust3d-web-mcp
+```
+
+Then turn on **Agent** (top right) in the app, or let the agent call `open_editor`. The
+link is off unless you turn it on, and the server only listens on `127.0.0.1`.
+
+- `src/agent/spec/`: the spec format (parse, compile to a snapshot, decompile any document
+  back to a spec losslessly, variants, lint): a TypeScript port of upstream Dust3D's
+  `tools/agent_modeling` (MIT), which upstream has since removed.
+- `src/agent/seams.ts`, `tune.ts`, `metrics.ts`, `render.ts`: seam scoring and tuning,
+  mesh/rig/clip checks, offscreen renders. Seam reports come from probe generations
+  (`d3_probe`: a full rebuild in a cache of its own, so the live cache is untouched).
+- `src/agent/tools.ts`, `link.ts`: the tool handlers and the tab's WebSocket link.
+- `mcp/`: the server (stdio MCP and a local WebSocket bridge), the guide and examples.
+  `pnpm --dir mcp install && pnpm --dir mcp build`; publish from `mcp/`.
+- `pnpm test:agent`: every test model round-trips (document → spec → document gives the
+  same mesh), every example builds and scores, and the tuner improves a bad model.
+
 ## Licence
 
 MIT, the same as upstream Dust3D: see [LICENSE](LICENSE). Dust3D itself (`vendor/dust3d`) keeps

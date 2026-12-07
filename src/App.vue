@@ -4,6 +4,7 @@ import { pickFile } from './files.ts';
 import { splitter } from './splitter.ts';
 import { doc, docRef, state } from './app/store.ts';
 import { chooseFile, exportGlb, newDocument, openExample, removeReference, save, setMode, setReferenceFrom, start, toggleLock } from './app/controller.ts';
+import AgentDialog from './components/AgentDialog.vue';
 import HelpDialog from './components/HelpDialog.vue';
 import SidePanel from './components/SidePanel.vue';
 
@@ -79,6 +80,16 @@ onMounted(() => {
     </label>
     <span class="spacer" />
     <span class="doc-title">{{ title }}</span>
+    <button
+      type="button"
+      class="agent-toggle"
+      :class="[`agent-${state.agent}`, { 'agent-busy': state.agentActivity }]"
+      aria-haspopup="dialog"
+      :title="state.agent === 'off' ? 'Agent link (off): let an AI agent build models here' : `Agent link: ${state.agentActivity ? `running ${state.agentActivity}` : state.agentDetail}`"
+      @click="state.agentOpen = true"
+    >
+      <span class="agent-dot" aria-hidden="true" /> Agent
+    </button>
     <button type="button" title="Keyboard and mouse (?)" aria-label="Help" @click="state.helpOpen = true">?</button>
   </header>
 
@@ -156,4 +167,5 @@ onMounted(() => {
   </main>
 
   <HelpDialog />
+  <AgentDialog />
 </template>

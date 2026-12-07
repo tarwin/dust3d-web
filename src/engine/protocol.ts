@@ -7,6 +7,8 @@ export type ToEngine =
   | { type: 'setAssets'; assets: { name: string; data: Uint8Array }[] }
   /** Texture the mesh of generation `id`, if it is still the latest (and rig it, if the document has a rig type). */
   | { type: 'texture'; id: number; maxAtlasSize: number }
+  /** A full generation in a cache of its own, with the core's seam report; the live document's cache is untouched. */
+  | { type: 'probe'; id: number; xml: string }
   /** Generate an animation on the rig of texture job `id`. */
   | { type: 'animate'; id: number; job: number; animationType: string; params: Record<string, string> };
 
@@ -122,5 +124,16 @@ export type FromEngine =
       ms: number;
       log: string;
       mesh?: TexturedMesh;
+    }
+  | {
+      type: 'probe';
+      id: number;
+      status: 0 | 1 | 2;
+      ms: number;
+      log: string;
+      /** xyz per triangle corner */
+      positions: Float32Array;
+      /** the core's SEAM_REPORT lines */
+      seams: string;
     }
   | { type: 'error'; message: string };

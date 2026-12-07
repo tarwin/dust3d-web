@@ -14,11 +14,12 @@
     "test:models": "node tools/test-models.ts",
     "fetch:models": "node tools/fetch-test-models.ts",
     "shrink:models": "node tools/shrink-references.ts",
-    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts && pnpm -s test:textures && pnpm -s test:rig",
+    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts && pnpm -s test:textures && pnpm -s test:rig && pnpm -s test:agent",
     "test:incremental": "node tools/test-incremental.ts",
     "test:snapshot": "node tools/test-snapshot.ts",
     "test:textures": "node tools/test-textures.ts",
     "test:rig": "node tools/test-rig.ts",
+    "test:agent": "node tools/test-agent.ts",
     "typecheck": "node tools/vue-tsc.mjs --noEmit"
   },
   "dependencies": {

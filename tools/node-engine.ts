@@ -55,8 +55,19 @@ export interface NodeAnimation {
   frames: Float32Array;
 }
 
+export interface NodeProbe {
+  status: number;
+  ms: number;
+  positions: Float32Array;
+  log: string;
+  /** the core's SEAM_REPORT lines */
+  seams: string;
+}
+
 export interface NodeEngine {
   generate(xml: string, rootDirty: boolean): Promise<NodeResult>;
+  /** A full rebuild in a cache of its own, with the seam report (the live cache is untouched). */
+  probe(xml: string): Promise<NodeProbe>;
   /** Textures the generation with this id (the latest one; see generate's return). */
   texture(maxAtlasSize: number): Promise<NodeTexture>;
   /** Registers a document's images and imported models (decoding the PNGs). */
@@ -64,6 +75,8 @@ export interface NodeEngine {
   /** Animation `type` on the rig of the latest texture() (params: the animation's attributes). */
   animate(type: string, params: Record<string, string>): Promise<NodeAnimation>;
   resetCache(): void;
+  /** Every animation type: its rig, timing and parameters (the engine's catalog). */
+  animationTypes: Record<string, { rig: string; alias: boolean }>;
   close(): void;
 }
 
@@ -86,6 +99,22 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
     pending.get(id)!(r);
     pending.delete(id);
   };
+  const pendingProbes = new Map<number, (r: NodeProbe) => void>();
+  engine.onProbed = (id: number, ptr: number) => {
+    const corners = engine._d3_result_corner_count(ptr);
+    const at = engine._d3_result_positions(ptr) >>> 2;
+    const r: NodeProbe = {
+      status: engine._d3_result_ok(ptr),
+      ms: engine._d3_result_ms(ptr),
+      positions: engine.HEAPF32.slice(at, at + corners * 3),
+      log: engine.UTF8ToString(engine._d3_result_log(ptr)),
+      seams: engine.UTF8ToString(engine._d3_result_seams(ptr)),
+    };
+    engine._d3_result_free(ptr);
+    pendingProbes.get(id)!(r);
+    pendingProbes.delete(id);
+  };
+  let nextProbe = 1;
   const pendingTextures = new Map<number, (r: NodeTexture) => void>();
   const image = (ptr: number, which: number): NodeImage => {
     const width = engine._d3_result_image_width(ptr, which);
@@ -158,6 +187,14 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
       engine._free(ptr);
       return p;
     },
+    probe(xml) {
+      const id = nextProbe++;
+      const p = new Promise<NodeProbe>((resolve) => pendingProbes.set(id, resolve));
+      const ptr = engine.stringToNewUTF8(xml);
+      engine._d3_probe(id, ptr);
+      engine._free(ptr);
+      return p;
+    },
     texture(maxAtlasSize) {
       const id = nextId - 1;
       const p = new Promise<NodeTexture>((resolve) => pendingTextures.set(id, resolve));
@@ -204,6 +241,7 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
       return p;
     },
     resetCache: () => engine._d3_reset_cache(),
+    animationTypes: JSON.parse(engine.UTF8ToString(engine._d3_animation_catalog())).types,
     close: () => clearInterval(keepAlive),
   };
 }

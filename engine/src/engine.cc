@@ -31,6 +31,7 @@
 #include <chrono>
 #include <iostream>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -40,13 +41,91 @@
 #include <utility>
 #include <vector>
 
+namespace {
+
+// The core's seam report (MeshGenerator::reportSeams): with DUST3D_SEAM_REPORT set it
+// prints one "SEAM_REPORT ..." line to std::cout per union, saying how well the join
+// was bridged. Probe generations (d3_probe) hand those lines to JavaScript, which scores
+// the joins (src/agent/seams.ts). Lines come from whichever thread did the union, so
+// each thread gathers its own line and only finished SEAM_REPORT lines are kept.
+class SeamCapture : public std::streambuf {
+public:
+    std::string take()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::string out;
+        out.swap(m_lines);
+        return out;
+    }
+    void clear()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_lines.clear();
+    }
+
+protected:
+    int overflow(int c) override
+    {
+        if (c != traits_type::eof())
+            put((char)c);
+        return traits_type::not_eof(c);
+    }
+    std::streamsize xsputn(const char* s, std::streamsize n) override
+    {
+        for (std::streamsize i = 0; i < n; ++i)
+            put(s[i]);
+        return n;
+    }
+    int sync() override { return 0; }
+
+private:
+    static constexpr const char* kPrefix = "SEAM_REPORT";
+    void put(char c)
+    {
+        // per thread: the line so far, and whether it can still be a seam line
+        thread_local std::string line;
+        thread_local bool keep = true;
+        if (c == '\n') {
+            if (keep && line.size() >= std::strlen(kPrefix)) {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_lines += line;
+                m_lines += '\n';
+            }
+            line.clear();
+            keep = true;
+            return;
+        }
+        if (!keep)
+            return;
+        const size_t at = line.size();
+        if (at < std::strlen(kPrefix) && kPrefix[at] != c) {
+            keep = false; // not a seam line: drop it without buffering
+            line.clear();
+            return;
+        }
+        line += c;
+    }
+    std::mutex m_mutex;
+    std::string m_lines;
+};
+SeamCapture g_seamCapture;
+
+} // namespace
+
+// The core reads DUST3D_SEAM_REPORT once, on its first generation.
+static const bool g_seamReportOn = [] {
+    setenv("DUST3D_SEAM_REPORT", "1", 1);
+    return true;
+}();
+
 #ifndef DUST3D_LOG
 // The bundled third-party code (the autoremesher behind wraps) writes progress straight
 // to std::cerr and std::cout, bypassing dust3dDebug (see quiet_debug.h). Every line
 // would be proxied from its pthread to the runtime thread: a cloth wrap writes hundreds
-// of thousands. Failed streams make those writes no-ops.
+// of thousands. std::cerr fails (its writes are no-ops); std::cout goes to the seam
+// capture, which keeps the seam report and drops the rest.
 static const bool g_quietStreams = [] {
-    std::cout.setstate(std::ios::badbit);
+    std::cout.rdbuf(&g_seamCapture);
     std::cerr.setstate(std::ios::badbit);
     return true;
 }();
@@ -95,6 +174,8 @@ struct Result {
     // Edges of the triangle-and-quad faces (the Dust3D wireframe), as line segments.
     std::vector<float> edges; // xyz xyz per segment
     std::string log;
+    // Probe results only: the core's SEAM_REPORT lines (see SeamCapture).
+    std::string seams;
     // Texture results only:
     std::vector<float> uvs; // uv per corner
     engine::TextureImage color, normal, orm, emissive;
@@ -267,7 +348,9 @@ void buildResult(dust3d::Object& object, Result& result)
     }
 }
 
-void generate(int requestId, std::string xml, bool rootDirty)
+// probe: a full rebuild in a cache of its own, for checking a document (seams, metrics)
+// without touching the live document's cache, texture input or thumbnails.
+void generate(int requestId, std::string xml, bool rootDirty, bool probe)
 {
     auto* result = new Result;
     {
@@ -277,6 +360,12 @@ void generate(int requestId, std::string xml, bool rootDirty)
             g_cache.reset();
         if (g_forgetModelsRequested.exchange(false))
             engine::forgetParsedModels();
+        std::unique_ptr<dust3d::MeshGenerator::GeneratedCacheContext> probeCache;
+        if (probe) {
+            probeCache = std::make_unique<dust3d::MeshGenerator::GeneratedCacheContext>();
+            rootDirty = true;
+        }
+        g_seamCapture.clear();
         try {
             auto* snapshot = new dust3d::Snapshot;
             dust3d::loadSnapshotFromXmlString(snapshot, xml.data()); // rapidxml parses in place
@@ -288,31 +377,40 @@ void generate(int requestId, std::string xml, bool rootDirty)
                 generator.setImportedModelData(std::move(imported));
             generator.setDefaultPartColor(dust3d::Color::createWhite());
             generator.setSmoothShadingThresholdAngleDegrees(g_smoothShadingAngle.load());
-            if (!g_cache)
+            if (!probe && !g_cache)
                 g_cache = std::make_unique<dust3d::MeshGenerator::GeneratedCacheContext>();
-            generator.setGeneratedCacheContext(g_cache.get());
+            generator.setGeneratedCacheContext(probe ? probeCache.get() : g_cache.get());
             generator.setId((uint64_t)requestId);
             generator.generate();
-            buildPreviews(generator, *result);
+            if (!probe)
+                buildPreviews(generator, *result);
             std::unique_ptr<dust3d::Object> object(generator.takeObject());
             if (object) {
                 buildResult(*object, *result);
                 result->ok = generator.isSuccessful() ? 1 : 2; // 2: partial (some parts failed)
-                std::shared_ptr<const dust3d::Snapshot> generatedSnapshot(generator.takeSnapshot());
-                std::lock_guard<std::mutex> inputLock(g_textureInputMutex);
-                g_textureInput = { requestId, std::shared_ptr<const dust3d::Object>(std::move(object)), generatedSnapshot };
+                if (!probe) {
+                    std::shared_ptr<const dust3d::Snapshot> generatedSnapshot(generator.takeSnapshot());
+                    std::lock_guard<std::mutex> inputLock(g_textureInputMutex);
+                    g_textureInput = { requestId, std::shared_ptr<const dust3d::Object>(std::move(object)), generatedSnapshot };
+                }
             }
         } catch (const std::exception& e) {
             result->log = e.what();
             // A half-updated cache is not trustworthy; start clean next time.
-            g_cache.reset();
+            if (!probe)
+                g_cache.reset();
         } catch (...) {
             result->log = "unknown exception";
-            g_cache.reset();
+            if (!probe)
+                g_cache.reset();
         }
+        result->seams = g_seamCapture.take();
         result->milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
-    MAIN_THREAD_ASYNC_EM_ASM({ Module.onGenerated($0, $1); }, requestId, result);
+    if (probe)
+        MAIN_THREAD_ASYNC_EM_ASM({ Module.onProbed($0, $1); }, requestId, result);
+    else
+        MAIN_THREAD_ASYNC_EM_ASM({ Module.onGenerated($0, $1); }, requestId, result);
 }
 
 void texture(int requestId, int maxAtlasSize)
@@ -520,7 +618,15 @@ EMSCRIPTEN_KEEPALIVE uint8_t* d3_result_image_rgba(Result* r, int which) { retur
 // generations.
 EMSCRIPTEN_KEEPALIVE void d3_generate(int requestId, const char* xml, int rootDirty)
 {
-    std::thread(generate, requestId, std::string(xml), rootDirty != 0).detach();
+    std::thread(generate, requestId, std::string(xml), rootDirty != 0, false).detach();
+}
+
+// Generates the snapshot from scratch, in a cache of its own, and calls
+// Module.onProbed(requestId, resultPtr): the mesh, and the core's seam report
+// (d3_result_seams). The live document's cache, texture and rig are left alone.
+EMSCRIPTEN_KEEPALIVE void d3_probe(int requestId, const char* xml)
+{
+    std::thread(generate, requestId, std::string(xml), true, true).detach();
 }
 
 // Drops every cached part and component before the next generation (on opening
@@ -545,6 +651,7 @@ EMSCRIPTEN_KEEPALIVE float* d3_result_colors(Result* r) { return r->colors.data(
 EMSCRIPTEN_KEEPALIVE uint32_t d3_result_edge_float_count(Result* r) { return (uint32_t)r->edges.size(); }
 EMSCRIPTEN_KEEPALIVE float* d3_result_edges(Result* r) { return r->edges.data(); }
 EMSCRIPTEN_KEEPALIVE const char* d3_result_log(Result* r) { return r->log.c_str(); }
+EMSCRIPTEN_KEEPALIVE const char* d3_result_seams(Result* r) { return r->seams.c_str(); }
 EMSCRIPTEN_KEEPALIVE const char* d3_result_preview_json(Result* r) { return r->previewJson.c_str(); }
 EMSCRIPTEN_KEEPALIVE uint32_t d3_result_preview_float_count(Result* r) { return (uint32_t)r->previewFloats.size(); }
 EMSCRIPTEN_KEEPALIVE float* d3_result_preview_floats(Result* r) { return r->previewFloats.data(); }
