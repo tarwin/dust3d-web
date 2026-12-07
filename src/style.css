@@ -158,8 +158,8 @@ kbd {
   border-radius: 6px;
 }
 .part-head:hover { background: rgb(255 255 255 / 0.04); }
-.part-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.part-meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.part-name { flex: 1 1 auto; min-width: 4.5em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part-meta { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .swatch {
   width: 18px;
   height: 18px;
@@ -178,6 +178,24 @@ button.icon.on { color: var(--accent); }
 .part-flags { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 8px 32px; }
 .flag { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: none; color: var(--muted); }
 .flag.on { background: rgb(242 181 68 / 0.16); border-color: var(--accent); color: var(--accent); }
+
+/* ---- reference image, component tree ---- */
+
+.reference-tools { left: 10px; right: auto; top: auto; bottom: 10px; align-items: center; }
+.reference-tools input[type='range'] { width: 80px; accent-color: var(--accent); }
+.tree-tools { display: flex; gap: 3px; padding: 0 12px 6px; }
+.tree-tools button { padding: 2px 7px; font-size: 12px; }
+.tree-tools button:nth-child(3) { margin-left: auto; }
+.tree-tools button:disabled { opacity: 0.4; }
+.group-row .part-name { font-weight: 600; }
+.caret { width: 18px; line-height: 1 !important; font-size: 11px; }
+.combine-badge { color: var(--accent); font-weight: 700; min-width: 8px; text-align: center; }
+.part-details { padding: 0 0 8px; }
+.part-details .part-flags { padding-left: 12px; }
+.part-details .anim-param { padding: 0 12px; }
+.cut-face-preview { flex: none; fill: rgb(242 181 68 / 0.25); stroke: var(--accent); stroke-width: 0.12; }
+.check-row { display: flex; align-items: center; gap: 6px; padding: 2px 12px; color: var(--muted); font-size: 12px; cursor: pointer; }
+input.rename { flex: 1; min-width: 0; font: inherit; }
 
 /* ---- rig and animations ---- */
 

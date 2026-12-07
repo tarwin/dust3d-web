@@ -17,7 +17,7 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 | `src/document/document.ts` | Editing: add/connect/move/resize/delete nodes, part merge and split, part flags, undo/redo, .ds3 save |
 | `src/document/dirty.ts` | Diffs each snapshot against the last generated one to set `__dirty`, so only changed parts rebuild |
 | `src/editor/skeleton-view.ts` | The 2D skeleton editor (front and side profiles on one canvas) |
-| `src/editor/parts-panel.ts` | Parts list: colour, visibility, lock, mirror/subdivide/round/chamfer/disable |
+| `src/editor/parts-panel.ts` | Component tree: groups (group, ungroup, reorder, nest), combine modes, colour, visibility, lock, part flags, role, cut face, rotation and deform |
 | `src/engine/` | Worker hosting the WASM engine, and the page-side client |
 | `src/document/assets.ts` | The .ds3 assets the engine needs: imported models (.glb) and images |
 | `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
@@ -72,6 +72,10 @@ Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the d
   Three.js skeleton from the rest-world and inverse-bind matrices, and clips from per-frame
   bone world matrices. Rigging stands the model on y = 0; the preview offsets it back so it
   doesn't jump, and the .glb export keeps it grounded, as the desktop's does.
+- **The reference image is the desktop's `canvas.png`.** It fills x 0..width/height and
+  y 0..1 in canvas units, as the desktop's turnaround image does, so models made there line
+  up. Any image the browser can read is stored as PNG. Setting it marks the document
+  modified, but it is not an undo step (nor is it on the desktop).
 - **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
   `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
   `-DDUST3D_LOG=ON` brings it back).

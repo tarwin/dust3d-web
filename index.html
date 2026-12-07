@@ -36,6 +36,12 @@
     <main class="workspace">
       <section id="skeleton-pane" class="pane skeleton-pane" aria-label="Skeleton editor">
         <div id="drop-hint" class="drop-hint" hidden>Drop a .ds3 file to open it</div>
+        <div class="viewport-tools reference-tools">
+          <button id="reference-button" type="button" title="A turnaround image to model over: front view on the left, side view on the right">Reference…</button>
+          <input id="reference-opacity" type="range" min="0" max="1" step="0.05" value="0.5" title="Reference image opacity" hidden />
+          <button id="reference-remove" type="button" class="icon" title="Remove the reference image" hidden>×</button>
+          <input id="reference-input" type="file" accept="image/*" hidden />
+        </div>
       </section>
       <section id="viewport" class="pane viewport" aria-label="3D preview">
         <div class="viewport-tools">

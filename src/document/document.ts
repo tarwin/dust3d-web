@@ -44,6 +44,10 @@ export interface Asset {
 }
 
 const HISTORY_LIMIT = 200;
+const REFERENCE_IMAGE = 'canvas.png';
+
+/** content: the snapshot changed; state: undo/redo/saved state; reference: the reference image. */
+export type ChangeKind = 'content' | 'state' | 'reference';
 
 export class EditorDocument {
   snapshot: Snapshot;
@@ -62,7 +66,7 @@ export class EditorDocument {
   private gestureVersion = 0;
   private version = 0;
   /** content: the model changed (regenerate); state: only undo/redo/saved state did. */
-  private listeners = new Set<(kind: 'content' | 'state') => void>();
+  private listeners = new Set<(kind: ChangeKind) => void>();
   private index?: { version: number; edgesByNode: Map<string, string[]>; componentByPart: Map<string, string>; parentOf: Map<string, string> };
 
   constructor(snapshot: Snapshot = emptySnapshot(), assets: Asset[] = [], name = 'untitled.ds3') {
@@ -94,12 +98,12 @@ export class EditorDocument {
   // -------------------------------------------------------------------------------
   // Change notification and history
 
-  onChange(listener: (kind: 'content' | 'state') => void): () => void {
+  onChange(listener: (kind: ChangeKind) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  private emit(kind: 'content' | 'state' = 'content') {
+  private emit(kind: ChangeKind = 'content') {
     for (const listener of this.listeners) listener(kind);
   }
 
@@ -248,6 +252,18 @@ export class EditorDocument {
   isPartVisible(partId: string): boolean {
     const part = this.snapshot.parts.get(partId);
     return !part || part.visible !== 'false';
+  }
+
+  /** A component's children in order ('' for the root). */
+  childrenOf(componentId: string): string[] {
+    const parent = componentId ? this.snapshot.components.get(componentId) : this.snapshot.rootComponent;
+    return splitIds(parent?.children).filter((id) => this.snapshot.components.has(id));
+  }
+
+  /** A group: a component that is not a part's. */
+  isGroup(componentId: string): boolean {
+    const component = this.snapshot.components.get(componentId);
+    return !!component && component.linkDataType !== 'partId';
   }
 
   /** Parts in component tree order (the order the desktop lists them). */
@@ -409,6 +425,22 @@ export class EditorDocument {
     this.touch();
   }
 
+  /** The turnaround (reference) image, a PNG, as the desktop saves it (canvas.png). */
+  get referenceImage(): Uint8Array | undefined {
+    return this.assets.find((a) => a.name === REFERENCE_IMAGE)?.data;
+  }
+
+  /**
+   * Sets (PNG bytes) or removes the reference image. Not an undo step (as on the
+   * desktop), but the document is modified.
+   */
+  setReferenceImage(png: Uint8Array | undefined) {
+    this.assets = this.assets.filter((a) => a.name !== REFERENCE_IMAGE);
+    if (png) this.assets.push({ name: REFERENCE_IMAGE, type: 'asset', data: png });
+    this.savedState = -1; // nothing in the history leads back to the saved file
+    this.emit('reference');
+  }
+
   /** Canvas settings (rigType, headHasEyelids, textureSize, ...); undefined removes. */
   setCanvasAttributes(attrs: Record<string, string | undefined>) {
     assign(this.snapshot.canvas, attrs);
@@ -441,6 +473,78 @@ export class EditorDocument {
 
   removeAnimation(id: string) {
     if (this.snapshot.animations.delete(id)) this.touch();
+  }
+
+  /**
+   * Puts components into a new group, in the first one's place (Document::groupComponents).
+   * Returns the group's id.
+   */
+  groupComponents(componentIds: string[]): string | undefined {
+    const ids = componentIds.filter((id) => this.snapshot.components.has(id));
+    if (!ids.length) return undefined;
+    const parentId = this.parentOfComponent(ids[0]) ?? '';
+    const groupId = newId();
+    const groups = [...this.snapshot.components.keys()].filter((id) => this.isGroup(id)).length;
+    // in the first one's place; the rest leave theirs
+    const parent = this.componentRecord(parentId);
+    parent.children = splitIds(parent.children).map((id) => (id === ids[0] ? groupId : id)).join(',');
+    for (const id of ids.slice(1)) this.detachComponent(id);
+    this.snapshot.components.set(groupId, {
+      id: groupId,
+      name: `Group ${groups + 1}`,
+      expanded: 'true',
+      combineMode: 'Normal',
+      children: ids.join(','),
+    });
+    this.touch();
+    return groupId;
+  }
+
+  /** Replaces a group with its children (Document::ungroupComponent). */
+  ungroupComponent(groupId: string) {
+    if (!this.isGroup(groupId)) return;
+    this.removeComponent(groupId);
+  }
+
+  /** Moves a component among its siblings: -1 up, +1 down. */
+  moveComponentBy(componentId: string, delta: number) {
+    const parent = this.componentRecord(this.parentOfComponent(componentId) ?? '');
+    const siblings = splitIds(parent.children);
+    const at = siblings.indexOf(componentId);
+    const to = Math.max(0, Math.min(siblings.length - 1, at + delta));
+    if (at < 0 || to === at) return;
+    siblings.splice(at, 1);
+    siblings.splice(to, 0, componentId);
+    parent.children = siblings.join(',');
+    this.touch();
+  }
+
+  /** Moves a component into a group (at its end) or, with '', to the root; `after` places it after a sibling. */
+  moveComponentTo(componentId: string, parentId: string, after?: string) {
+    if (!this.snapshot.components.has(componentId) || parentId === componentId) return;
+    // not into its own subtree
+    for (let p: string | undefined = parentId; p; p = this.parentOfComponent(p)) if (p === componentId) return;
+    this.detachComponent(componentId);
+    const parent = this.componentRecord(parentId);
+    const children = splitIds(parent.children);
+    const at = after ? children.indexOf(after) : -1;
+    if (at >= 0) children.splice(at + 1, 0, componentId);
+    else children.push(componentId);
+    parent.children = children.join(',');
+    this.touch();
+  }
+
+  private componentRecord(componentId: string): Attrs {
+    return (componentId && this.snapshot.components.get(componentId)) || this.snapshot.rootComponent;
+  }
+
+  /** Takes a component out of its parent's children (it stays in the map). */
+  private detachComponent(componentId: string) {
+    const parentId = this.parentOfComponent(componentId);
+    if (parentId === undefined) return;
+    const parent = this.componentRecord(parentId);
+    parent.children = splitIds(parent.children).filter((id) => id !== componentId).join(',');
+    this.touch();
   }
 
   setComponentAttributes(componentIds: Iterable<string>, attrs: Record<string, string | undefined>) {
@@ -501,12 +605,15 @@ export class EditorDocument {
   private removeComponent(componentId: string) {
     const parentId = this.parentOfComponent(componentId);
     const parent = parentId ? this.snapshot.components.get(parentId) : parentId === '' ? this.snapshot.rootComponent : undefined;
-    if (parent) parent.children = splitIds(parent.children).filter((id) => id !== componentId).join(',');
     const component = this.snapshot.components.get(componentId);
-    // A part's component can hold others (a group); they move up to its place.
-    if (component && parent) {
-      const kids = splitIds(component.children);
-      if (kids.length) parent.children = [...splitIds(parent.children), ...kids].join(',');
+    if (parent) {
+      // A component can hold others (a group); they move up to its place.
+      const siblings = splitIds(parent.children);
+      const at = siblings.indexOf(componentId);
+      const kids = component ? splitIds(component.children) : [];
+      if (at >= 0) siblings.splice(at, 1, ...kids);
+      else siblings.push(...kids);
+      parent.children = siblings.join(',');
     }
     this.snapshot.components.delete(componentId);
     this.touch();

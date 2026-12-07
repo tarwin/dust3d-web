@@ -39,6 +39,9 @@ export class SkeletonView {
 
   private ctx: CanvasRenderingContext2D;
   private scale = 300; // css px per canvas unit
+  /** The turnaround (reference) image: x 0..width/height, y 0..1 in canvas units, as the desktop. */
+  private reference?: ImageBitmap;
+  private referenceOpacity = 0.5;
   private tx = 0;
   private ty = 0;
   private width = 0;
@@ -184,9 +187,24 @@ export class SkeletonView {
   // -------------------------------------------------------------------------------
   // View
 
+  /** The reference image drawn behind the skeleton (undefined: none). */
+  setReference(image: ImageBitmap | undefined) {
+    this.reference = image;
+    this.requestDraw();
+  }
+
+  set referenceAlpha(opacity: number) {
+    this.referenceOpacity = opacity;
+    this.requestDraw();
+  }
+
   fit() {
     const nodes = this.visibleNodes();
     const origin = this.doc.origin;
+    if (!nodes.length && !origin && this.reference) {
+      this.frameRect({ x: 0, y: 0 }, { x: this.reference.width / this.reference.height, y: 1 });
+      return;
+    }
     if (!nodes.length && !origin) {
       // Empty document: unit-high canvas, front on the left half, side on the right.
       this.frameRect({ x: 0, y: 0 }, { x: 2, y: 1 });
@@ -206,6 +224,10 @@ export class SkeletonView {
     if (origin) {
       grow(origin.x, origin.y);
       grow(origin.z, origin.y);
+    }
+    if (this.reference) {
+      grow(0, 0);
+      grow(this.reference.width / this.reference.height, 1);
     }
     const pad = Math.max(maxX - minX, maxY - minY) * 0.08 + 0.02;
     this.frameRect({ x: minX - pad, y: minY - pad }, { x: maxX + pad, y: maxY + pad });
@@ -533,6 +555,15 @@ export class SkeletonView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
     this.drawGrid();
+    if (this.reference && this.referenceOpacity > 0) {
+      const topLeft = this.toScreen(0, 0);
+      const bottomRight = this.toScreen(this.reference.width / this.reference.height, 1);
+      ctx.save();
+      ctx.globalAlpha = this.referenceOpacity;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(this.reference, topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+      ctx.restore();
+    }
 
     const doc = this.doc;
     const origin = doc.origin;

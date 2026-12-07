@@ -62,6 +62,31 @@ const edits: [string, (doc: EditorDocument) => void][] = [
     const partId = pick([...doc.snapshot.parts.keys()]);
     doc.edit(() => doc.setPartAttributes([partId], { xMirrored: doc.part(partId)!.xMirrored === 'true' ? 'false' : 'true' }));
   }],
+  ['group', (doc) => {
+    const top = doc.childrenOf('');
+    if (top.length >= 2) doc.edit(() => doc.groupComponents(top.slice(0, 2)));
+  }],
+  ['subtract', (doc) => {
+    // the newest group (or a part) cuts into the rest
+    const target = [...doc.snapshot.components.keys()].filter((id) => doc.isGroup(id)).pop() ?? doc.childrenOf('')[0];
+    if (target) doc.edit(() => doc.setComponentAttributes([target], { combineMode: 'Inversion' }));
+  }],
+  ['reorder', (doc) => {
+    const top = doc.childrenOf('');
+    if (top.length >= 2) doc.edit(() => doc.moveComponentBy(top[top.length - 1], -1));
+  }],
+  ['cut face', (doc) => {
+    const partId = largestPart(doc);
+    doc.edit(() => doc.setPartAttributes([partId], { cutFace: pick(['Triangle', 'Pentagon', 'Hexagon']), cutRotation: '0.25' }));
+  }],
+  ['deform', (doc) => {
+    const partId = pick([...doc.snapshot.parts.keys()]);
+    doc.edit(() => doc.setPartAttributes([partId], { deformThickness: '1.4', deformWidth: '0.6' }));
+  }],
+  ['ungroup', (doc) => {
+    const group = [...doc.snapshot.components.keys()].find((id) => doc.isGroup(id));
+    if (group) doc.edit(() => doc.ungroupComponent(group));
+  }],
   ['delete part', (doc) => {
     const parts = [...doc.snapshot.parts.keys()];
     const partId = parts[parts.length - 1];

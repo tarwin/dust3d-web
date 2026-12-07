@@ -1,5 +1,5 @@
 import { DirtyTracker } from './document/dirty.ts';
-import { EditorDocument } from './document/document.ts';
+import { type ChangeKind, EditorDocument } from './document/document.ts';
 import { isTrue, serializeSnapshotXml } from './document/snapshot.ts';
 import { PartsPanel } from './editor/parts-panel.ts';
 import { RigPanel } from './editor/rig-panel.ts';
@@ -29,6 +29,10 @@ const ui = {
   wireframe: $<HTMLInputElement>('wireframe-toggle'),
   texture: $<HTMLInputElement>('texture-toggle'),
   bones: $<HTMLInputElement>('bones-toggle'),
+  referenceButton: $<HTMLButtonElement>('reference-button'),
+  referenceInput: $<HTMLInputElement>('reference-input'),
+  referenceOpacity: $<HTMLInputElement>('reference-opacity'),
+  referenceRemove: $<HTMLButtonElement>('reference-remove'),
   textureMs: $<HTMLElement>('stat-texture'),
   dropHint: $<HTMLElement>('drop-hint'),
   status: $<HTMLElement>('status'),
@@ -45,8 +49,9 @@ const engine = new EngineClient();
 const skeleton = new SkeletonView(ui.skeleton, doc);
 const parts = new PartsPanel(ui.parts, doc, {
   selectedPartIds: () => skeleton.selectedPartIds(),
-  selectPart: (partId, additive) => {
-    const ids = [...doc.snapshot.nodes.values()].filter((n) => n.partId === partId).map((n) => n.id);
+  selectParts: (partIds, additive) => {
+    const parts = new Set(partIds);
+    const ids = [...doc.snapshot.nodes.values()].filter((n) => parts.has(n.partId)).map((n) => n.id);
     skeleton.select(ids, [], additive);
   },
 });
@@ -188,6 +193,7 @@ function setDocument(next: EditorDocument) {
   skeleton.setDocument(doc);
   parts.setDocument(doc);
   rigPanel.setDocument(doc);
+  void showReference();
   lastMeshKey = meshKey();
   resetNext = true;
   frameNext = doc.snapshot.nodes.size ? 'once' : 'follow';
@@ -202,8 +208,12 @@ function meshKey() {
   return serializeSnapshotXml({ ...doc.snapshot, animations: new Map() });
 }
 
-function onDocumentChange(kind: 'content' | 'state') {
+function onDocumentChange(kind: ChangeKind) {
   if (kind === 'state') return updateChrome();
+  if (kind === 'reference') {
+    updateChrome();
+    return void showReference();
+  }
   skeleton.documentChanged();
   parts.render();
   rigPanel.documentChanged();
@@ -264,6 +274,50 @@ function save() {
   download(doc.toDs3() as Uint8Array<ArrayBuffer>, `${baseName()}.ds3`);
   updateChrome();
 }
+
+// ---------------------------------------------------------------------------------
+// Reference (turnaround) image
+
+let referenceRequest = 0;
+async function showReference() {
+  const request = ++referenceRequest;
+  const png = doc.referenceImage;
+  const image = png ? await createImageBitmap(new Blob([png as Uint8Array<ArrayBuffer>])).catch(() => undefined) : undefined;
+  if (request !== referenceRequest) return; // a newer document or image
+  skeleton.setReference(image);
+  ui.referenceRemove.hidden = ui.referenceOpacity.hidden = !image;
+  if (image && !doc.snapshot.nodes.size) skeleton.fit();
+}
+
+/** Any image file, stored as PNG (the desktop's canvas.png). */
+let referenceEdit = 0;
+async function setReferenceFrom(file: File) {
+  const target = doc;
+  const edit = ++referenceEdit;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const png = file.type === 'image/png' ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+    // dropped when the document was switched or the reference set again meanwhile
+    if (target === doc && edit === referenceEdit) doc.setReferenceImage(png);
+  } catch {
+    setStatus(`${file.name}: not an image this browser can read`, true);
+  }
+}
+
+ui.referenceButton.onclick = () => ui.referenceInput.click();
+ui.referenceInput.onchange = () => {
+  const file = ui.referenceInput.files?.[0];
+  ui.referenceInput.value = '';
+  if (file) void setReferenceFrom(file);
+};
+ui.referenceRemove.onclick = () => {
+  referenceEdit++;
+  doc.setReferenceImage(undefined);
+};
+ui.referenceOpacity.oninput = () => (skeleton.referenceAlpha = Number(ui.referenceOpacity.value));
 
 function textureToggled() {
   viewer.texture = ui.texture.checked;
