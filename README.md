@@ -38,27 +38,42 @@ page (app/controller.ts)           ── snapshot XML ──▶  engine worker 
 
 ```sh
 git submodule update --init
-npm install
-npm run build:engine     # needs emsdk (https://emscripten.org), e.g. ~/emsdk
-npm run fetch:models     # test models into public/models (reference photos as JPEG; --original keeps them as upstream)
-npm run dev              # http://localhost:5173
-npm run typecheck        # TypeScript and the .vue components (vue-tsc, on TypeScript 6; see tools/vue-tsc.mjs)
-npm test                 # all of the below
-npm run test:snapshot    # XML and .ds3 round trips are lossless
-npm run test:models      # every test model generates (Node build of the engine)
-npm run test:incremental # edits regenerated from the cache match a cold rebuild
-npm run test:textures    # every test model UV-maps and textures (--png DIR writes the atlases)
-npm run test:rig         # every rigged test model rigs and plays all its animations
+pnpm install
+pnpm build:engine         # needs emsdk (https://emscripten.org), e.g. ~/emsdk
+pnpm fetch:models         # test models into public/models (reference photos as JPEG; --original keeps them as upstream)
+pnpm dev                  # http://localhost:5173
+pnpm typecheck            # TypeScript and the .vue components (vue-tsc, on TypeScript 6; see tools/vue-tsc.mjs)
+pnpm test                 # all of the below
+pnpm test:snapshot        # XML and .ds3 round trips are lossless
+pnpm test:models          # every test model generates (Node build of the engine)
+pnpm test:incremental     # edits regenerated from the cache match a cold rebuild
+pnpm test:textures        # every test model UV-maps and textures (--png DIR writes the atlases)
+pnpm test:rig             # every rigged test model rigs and plays all its animations
 ```
 
 Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the desktop app).
+
+## Deploying to Netlify
+
+The site is built locally and uploaded as-is: Netlify runs no build, so it never needs
+Emscripten. One-time setup: `pnpm dlx netlify-cli login`, then `pnpm dlx netlify-cli link` (existing
+site) or `pnpm dlx netlify-cli sites:create`. After that:
+
+```
+pnpm build:engine   # only when the engine changed
+pnpm deploy:prod    # builds dist/ and publishes it to production
+pnpm deploy:draft   # same, to a preview URL instead
+```
+
+`public/_headers` ships into `dist/` and sets the cross-origin isolation headers.
 
 ## Things to know
 
 - **Cross-origin isolation is required.** WASM threads need `SharedArrayBuffer`, so the page
   must be served with `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: require-corp`. Vite sets these for dev and preview; set them
-  on any production host too (Netlify/Vercel/Cloudflare can; GitHub Pages can't).
+  on any production host too. `public/_headers` handles Netlify; Vercel and Cloudflare can do
+  the same; GitHub Pages can't.
 - **Never block the engine worker's main thread.** The core spawns nested `std::thread`s. When
   the pre-made pool runs dry, Emscripten creates new Workers from that thread. Generation
   therefore runs on its own pthread, and calls from JS into the engine must not take the

@@ -7,11 +7,13 @@
     "dev": "vite",
     "build": "node tools/vue-tsc.mjs --noEmit && vite build",
     "preview": "vite preview",
+    "deploy:prod": "test -f public/engine/dust3d-engine.wasm || { echo \"No engine build: run pnpm build:engine first\" >&2; exit 1; } && pnpm build && pnpm dlx netlify-cli deploy --prod --dir=dist",
+    "deploy:draft": "pnpm build && pnpm dlx netlify-cli deploy --dir=dist",
     "build:engine": "bash tools/build-engine.sh",
     "test:models": "node tools/test-models.ts",
     "fetch:models": "node tools/fetch-test-models.ts",
     "shrink:models": "node tools/shrink-references.ts",
-    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts && npm run -s test:textures && npm run -s test:rig",
+    "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts && pnpm -s test:textures && pnpm -s test:rig",
     "test:incremental": "node tools/test-incremental.ts",
     "test:snapshot": "node tools/test-snapshot.ts",
     "test:textures": "node tools/test-textures.ts",
@@ -30,5 +32,6 @@
     "typescript6": "npm:typescript@^6.0.3",
     "vite": "^8.4.1",
     "vue-tsc": "^3.4.1"
-  }
+  },
+  "packageManager": "pnpm@11.1.2"
 }

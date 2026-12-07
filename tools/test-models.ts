@@ -1,7 +1,7 @@
 // Headless check of the WASM engine against the Dust3D test models (with their
 // imported models and images).
 //   node tools/test-models.ts [model-dir] [--only name]
-// Needs the Node build: build/engine/node/dust3d-engine-node.mjs (npm run build:engine).
+// Needs the Node build: build/engine/node/dust3d-engine-node.mjs (pnpm build:engine).
 
 import { readFile, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
