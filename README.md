@@ -56,8 +56,8 @@ Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the d
 ## Deploying to Netlify
 
 The site is built locally and uploaded as-is: Netlify runs no build, so it never needs
-Emscripten. One-time setup: `pnpm dlx netlify-cli login`, then `pnpm dlx netlify-cli link` (existing
-site) or `pnpm dlx netlify-cli sites:create`. After that:
+Emscripten. One-time setup: `pnpm netlify login`, then `pnpm netlify link` (existing
+site) or `pnpm netlify sites:create`. After that:
 
 ```
 pnpm build:engine   # only when the engine changed
