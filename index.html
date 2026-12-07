@@ -16,10 +16,6 @@
         <button id="export-button" type="button" title="Download the mesh as glTF binary (.glb)">Export .glb</button>
         <input id="file-input" type="file" accept=".ds3" hidden />
       </div>
-      <div class="group segmented" role="radiogroup" aria-label="Edit mode">
-        <button id="mode-select" type="button" role="radio" aria-checked="true" title="Select and move (S)">Select</button>
-        <button id="mode-add" type="button" role="radio" aria-checked="false" title="Add nodes (A)">Add</button>
-      </div>
       <div class="group" role="group" aria-label="History">
         <button id="undo-button" type="button" title="Undo (⌘Z)">Undo</button>
         <button id="redo-button" type="button" title="Redo (⇧⌘Z)">Redo</button>
@@ -33,7 +29,20 @@
       <button id="help-button" type="button" title="Keyboard and mouse (?)" aria-label="Help">?</button>
     </header>
 
-    <main class="workspace">
+    <main id="workspace" class="workspace">
+      <nav class="toolstrip" aria-label="Tools">
+        <div role="radiogroup" aria-label="Edit mode">
+          <button id="mode-add" type="button" role="radio" aria-checked="false" title="Add nodes (A)" aria-label="Add mode"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+          <button id="mode-select" type="button" role="radio" aria-checked="true" title="Select and move (S)" aria-label="Select mode"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 1.5v12l3.2-3 2.1 4.6 2-.9-2.1-4.5 4.3-.2z" fill="currentColor"/></svg></button>
+        </div>
+        <span class="tool-sep"></span>
+        <button id="lock-x" type="button" class="axis-lock axis-x" aria-pressed="false" title="Lock X: moving nodes leaves their x alone (X)">X</button>
+        <button id="lock-y" type="button" class="axis-lock axis-y" aria-pressed="false" title="Lock Y: moving nodes leaves their y alone (Y)">Y</button>
+        <button id="lock-z" type="button" class="axis-lock axis-z" aria-pressed="false" title="Lock Z: moving nodes leaves their z alone (Z)">Z</button>
+        <button id="lock-radius" type="button" class="axis-lock" aria-pressed="false" title="Lock radius: wheel and [ ] leave node sizes alone" aria-label="Lock radius"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg></button>
+        <span class="tool-sep"></span>
+        <button id="layout-toggle" type="button" aria-pressed="false" title="Overlay: draw the skeleton over the 3D view, as the desktop does (hold Alt to orbit the model). Off: side by side." aria-label="Overlay layout"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path class="split-line" d="M8 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
+      </nav>
       <section id="skeleton-pane" class="pane skeleton-pane" aria-label="Skeleton editor">
         <div id="drop-hint" class="drop-hint" hidden>Drop a .ds3 file to open it</div>
         <div class="viewport-tools reference-tools">
@@ -43,9 +52,11 @@
           <input id="reference-input" type="file" accept="image/*" hidden />
         </div>
       </section>
+      <div class="splitter splitter-x" id="split-skeleton" role="separator" aria-orientation="vertical" title="Drag to resize; double-click to reset"></div>
       <section id="viewport" class="pane viewport" aria-label="3D preview">
         <div class="viewport-tools">
           <label class="toggle"><input id="wireframe-toggle" type="checkbox" checked /> Wireframe <kbd>W</kbd></label>
+          <input id="wireframe-width" class="line-width" type="range" min="0.5" max="4" step="0.25" value="1.5" title="Wireframe line width" aria-label="Wireframe line width" />
           <label class="toggle" title="UV-map and texture the model after each change, as the desktop app does"><input id="texture-toggle" type="checkbox" checked /> Texture <kbd>T</kbd></label>
           <label class="toggle" title="Show the rig's bones"><input id="bones-toggle" type="checkbox" /> Bones</label>
         </div>
@@ -60,16 +71,26 @@
           </dl>
         </aside>
       </section>
-      <aside id="parts-pane" class="pane parts-pane" aria-label="Parts">
-        <h2>Parts</h2>
-      </aside>
+      <div class="splitter splitter-x" id="split-parts" role="separator" aria-orientation="vertical" title="Drag to resize; double-click to reset"></div>
+      <aside id="parts-pane" class="pane parts-pane" aria-label="Parts and rig"></aside>
     </main>
 
     <dialog id="help-dialog" class="help">
+      <section class="about">
+        <h2>About</h2>
+        <p>
+          A web version of <a href="https://dust3d.org/" target="_blank" rel="noopener">Dust3D</a>, the free 3D modelling
+          tool by the Dust3D project. Its own modelling, texturing and rigging code runs here unchanged, compiled to
+          WebAssembly; the editor around it is new. The desktop app and its source are on
+          <a href="https://github.com/huxingyi/dust3d" target="_blank" rel="noopener">GitHub</a>
+          (<a href="https://github.com/huxingyi/dust3d/blob/master/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
+        </p>
+      </section>
       <h2>Keyboard and mouse</h2>
       <div class="help-columns">
         <dl>
           <dt><kbd>S</kbd> / <kbd>A</kbd></dt><dd>Select mode / Add mode</dd>
+          <dt><kbd>X</kbd> <kbd>Y</kbd> <kbd>Z</kbd></dt><dd>Lock that axis while moving nodes</dd>
           <dt>Click, <kbd>⇧</kbd>-click, drag box</dt><dd>Select nodes and edges</dd>
           <dt>Drag a node</dt><dd>Move it (front: x/y, side: z/y); <kbd>⇧</kbd> locks the axis</dd>
           <dt>Wheel over a node</dt><dd>Change its radius (or the selection's)</dd>
@@ -86,12 +107,16 @@
           <dt>Middle-drag, <kbd>Space</kbd>-drag</dt><dd>Pan</dd>
           <dt><kbd>F</kbd></dt><dd>Fit view</dd>
           <dt><kbd>W</kbd> / <kbd>T</kbd></dt><dd>Wireframe / texture in the preview</dd>
+          <dt>Click the 3D model</dt><dd>Select the part under the pointer (<kbd>⇧</kbd> adds)</dd>
+          <dt>Drag a dot in 3D</dt><dd>Move that node; <kbd>⇧</kbd>-drag moves the selection</dd>
+          <dt>Overlay layout, <kbd>Alt</kbd>-drag</dt><dd>Orbit the model under the skeleton</dd>
+          <dt>Faint mirrored copy</dt><dd>Drag it to edit an x-mirrored part from the other side</dd>
           <dt><kbd>M</kbd> <kbd>B</kbd> <kbd>U</kbd> <kbd>C</kbd> <kbd>J</kbd></dt><dd>Mirror, subdivide, round, chamfer, disable part</dd>
           <dt><kbd>H</kbd> / <kbd>L</kbd></dt><dd>Hide / lock part</dd>
           <dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> <kbd>⌘S</kbd> <kbd>⌘O</kbd></dt><dd>Undo, redo, save, open</dd>
         </dl>
       </div>
-      <form method="dialog"><button>Close</button></form>
+      <form method="dialog"><button autofocus>Close</button></form>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -10,6 +10,7 @@
     "build:engine": "bash tools/build-engine.sh",
     "test:models": "node tools/test-models.ts",
     "fetch:models": "node tools/fetch-test-models.ts",
+    "shrink:models": "node tools/shrink-references.ts",
     "test": "node tools/test-snapshot.ts && node tools/test-models.ts && node tools/test-incremental.ts && npm run -s test:textures && npm run -s test:rig",
     "test:incremental": "node tools/test-incremental.ts",
     "test:snapshot": "node tools/test-snapshot.ts",

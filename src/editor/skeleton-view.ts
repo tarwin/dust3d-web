@@ -12,7 +12,8 @@ import type { EditorDocument, SkeletonNode } from '../document/document.ts';
 import { isTrue } from '../document/snapshot.ts';
 
 export type EditMode = 'select' | 'add';
-type Profile = 'front' | 'side';
+/** mirror: the front profile of an x-mirrored part's copy, reflected across the origin. */
+type Profile = 'front' | 'side' | 'mirror';
 
 interface Hit {
   kind: 'node' | 'edge' | 'origin';
@@ -220,6 +221,7 @@ export class SkeletonView {
     for (const n of nodes) {
       grow(n.x, n.y, n.radius);
       grow(n.z, n.y, n.radius);
+      if (isTrue(this.doc.part(n.partId)?.xMirrored)) grow(this.mirrorX(n.x), n.y, n.radius);
     }
     if (origin) {
       grow(origin.x, origin.y);
@@ -281,7 +283,18 @@ export class SkeletonView {
   }
 
   private profilePos(n: { x: number; y: number; z: number }, profile: Profile): Point {
+    if (profile === 'mirror') return this.toScreen(this.mirrorX(n.x), n.y);
     return this.toScreen(profile === 'front' ? n.x : n.z, n.y);
+  }
+
+  /** The mesh generator mirrors x about the origin (the main profile's middle). */
+  private mirrorX(x: number): number {
+    return 2 * (this.doc.origin?.x ?? 0) - x;
+  }
+
+  /** The profiles a part's nodes show in: its mirrored copy too, when it is x-mirrored. */
+  private profilesOf(partId: string): Profile[] {
+    return isTrue(this.doc.part(partId)?.xMirrored) ? ['front', 'side', 'mirror'] : ['front', 'side'];
   }
 
   private hitTest(p: Point): Hit | undefined {
@@ -298,7 +311,7 @@ export class SkeletonView {
     for (const n of this.visibleNodes()) {
       if (this.doc.isPartLocked(n.partId)) continue;
       const r = Math.max(6, n.radius * this.scale);
-      for (const profile of ['front', 'side'] as Profile[]) {
+      for (const profile of this.profilesOf(n.partId)) {
         const c = this.profilePos(n, profile);
         const d = Math.hypot(p.x - c.x, p.y - c.y);
         // prefer the node whose centre is nearest, among those under the pointer
@@ -314,7 +327,7 @@ export class SkeletonView {
       const a = this.doc.node(edge.from);
       const b = this.doc.node(edge.to);
       if (!a || !b) continue;
-      for (const profile of ['front', 'side'] as Profile[]) {
+      for (const profile of this.profilesOf(edge.partId)) {
         const d = segmentDistance(p, this.profilePos(a, profile), this.profilePos(b, profile));
         if (d < 5 && d < bestDistance) {
           bestDistance = d;
@@ -443,7 +456,11 @@ export class SkeletonView {
       drag.moved = true;
       const positions: [string, { x?: number; y?: number; z?: number }][] = [];
       for (const [id, n] of drag.origins)
-        positions.push([id, drag.profile === 'front' ? { x: n.x + dx, y: n.y + dy } : { z: n.z + dx, y: n.y + dy }]);
+        positions.push([
+          id,
+          // the mirrored copy moves the part it mirrors the other way in x
+          drag.profile === 'front' ? { x: n.x + dx, y: n.y + dy } : drag.profile === 'mirror' ? { x: n.x - dx, y: n.y + dy } : { z: n.z + dx, y: n.y + dy },
+        ]);
       this.doc.edit(() => this.doc.setNodePositions(positions));
       return;
     }
@@ -482,7 +499,11 @@ export class SkeletonView {
       if (x1 - x0 > 1e-9 || y1 - y0 > 1e-9) {
         const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
         const ids = this.visibleNodes()
-          .filter((n) => !this.doc.isPartLocked(n.partId) && (inside(n.x, n.y) || inside(n.z, n.y)))
+          .filter(
+            (n) =>
+              !this.doc.isPartLocked(n.partId) &&
+              (inside(n.x, n.y) || inside(n.z, n.y) || (isTrue(this.doc.part(n.partId)?.xMirrored) && inside(this.mirrorX(n.x), n.y))),
+          )
           .map((n) => n.id);
         this.select(ids, [], drag.additive);
       }
@@ -570,19 +591,23 @@ export class SkeletonView {
     const nodes = new Map(this.visibleNodes().map((n) => [n.id, n]));
     const selectedNodeIds = new Set(this.selectionNodeIds());
 
-    for (const profile of ['side', 'front'] as Profile[]) {
-      const palette = profile === 'front' ? FRONT : SIDE;
+    // the mirrored copies first, faint, under everything else
+    const mirrored = (partId: string) => isTrue(doc.part(partId)?.xMirrored);
+    for (const profile of ['mirror', 'side', 'front'] as Profile[]) {
+      const palette = profile === 'side' ? SIDE : FRONT;
+      const ghost = profile === 'mirror' ? 0.4 : 1;
+      if (profile === 'mirror' && !origin) continue;
       // edges
       ctx.lineWidth = 1.5;
       for (const [id, edge] of doc.snapshot.edges) {
         const a = nodes.get(edge.from);
         const b = nodes.get(edge.to);
-        if (!a || !b) continue;
+        if (!a || !b || (profile === 'mirror' && !mirrored(edge.partId))) continue;
         const pa = this.profilePos(a, profile);
         const pb = this.profilePos(b, profile);
         const selected = this.selectedEdges.has(id);
         const hovered = this.hover?.kind === 'edge' && this.hover.id === id;
-        ctx.globalAlpha = doc.isPartLocked(edge.partId) ? 0.35 : 1;
+        ctx.globalAlpha = (doc.isPartLocked(edge.partId) ? 0.35 : 1) * ghost;
         ctx.strokeStyle = selected ? SELECTED : hovered ? '#fff' : palette.stroke;
         ctx.lineWidth = selected || hovered ? 2.5 : 1.5;
         ctx.beginPath();
@@ -592,12 +617,13 @@ export class SkeletonView {
       }
       // nodes
       for (const n of nodes.values()) {
+        if (profile === 'mirror' && !mirrored(n.partId)) continue;
         const c = this.profilePos(n, profile);
         const r = Math.max(2, n.radius * this.scale);
         const selected = selectedNodeIds.has(n.id);
         const hovered = this.hover?.kind === 'node' && this.hover.id === n.id;
         const part = doc.part(n.partId);
-        ctx.globalAlpha = doc.isPartLocked(n.partId) ? 0.35 : isTrue(part?.disabled) ? 0.55 : 1;
+        ctx.globalAlpha = (doc.isPartLocked(n.partId) ? 0.35 : isTrue(part?.disabled) ? 0.55 : 1) * ghost;
         ctx.beginPath();
         ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
         ctx.fillStyle = selected ? 'rgba(255,230,128,0.22)' : hovered ? 'rgba(255,255,255,0.14)' : palette.fill;

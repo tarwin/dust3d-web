@@ -4,14 +4,21 @@
 
 import type { EditorDocument } from '../document/document.ts';
 import { formatNumber, isTrue } from '../document/snapshot.ts';
-import type { AnimationTypeInfo } from '../engine/protocol.ts';
-import { rigTemplates } from '../rig-templates.ts';
+import type { AnimationTypeInfo, RigData } from '../engine/protocol.ts';
+import { type RigTemplate, rigTemplates } from '../rig-templates.ts';
+import { MiniView, skinnedObjects, templateObjects } from './bone-views.ts';
 
 export interface RigPanelHost {
   /** Edges selected in the skeleton editor. */
   selectedEdges(): Iterable<string>;
   /** The animation to preview changed (undefined: rest pose). */
   onPreview(animationId: string | undefined): void;
+  /** Export the model with this one animation. */
+  exportAnimation(animationId: string): void;
+  /** Select these edges in the skeleton editor (and nothing else). */
+  selectEdges(edgeIds: string[]): void;
+  /** The rigged mesh showing, if the model is rigged: positions per triangle corner. */
+  riggedMesh(): { positions: Float32Array; rig: RigData } | undefined;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -36,6 +43,16 @@ export class RigPanel {
   private types: Record<string, AnimationTypeInfo> = {};
   /** The animation being previewed (and edited). */
   previewing?: string;
+  /** The bone picked in the tree (the desktop's bone list), for assigning edges. */
+  private selectedBone?: string;
+  private lastEdgeSelection = '';
+  private templateView = new MiniView('bone-view');
+  private skinnedView = new MiniView('bone-view');
+  private shownTemplate = '';
+  private shownSkin?: { rig: RigData; bone?: string };
+  /** The last rigged mesh, kept while an edit is re-rigged (as the desktop does). */
+  private rigged?: { positions: Float32Array; rig: RigData };
+  private menu?: HTMLElement;
 
   constructor(container: HTMLElement, doc: EditorDocument, host: RigPanelHost) {
     this.container = container;
@@ -51,6 +68,8 @@ export class RigPanel {
 
   setDocument(doc: EditorDocument) {
     this.doc = doc;
+    this.rigged = undefined;
+    this.selectedBone = undefined;
     this.preview(undefined);
   }
 
@@ -75,7 +94,7 @@ export class RigPanel {
     const doc = this.doc;
     const rigType = this.rigType;
     const template = rigTemplates.get(rigType);
-    const children: Node[] = [el('h2', { textContent: 'Rig' })];
+    const children: Node[] = []; // the tab says Rig
 
     // Rig type
     const typeSelect = el('select', { title: 'The skeleton the model is rigged with' });
@@ -92,30 +111,7 @@ export class RigPanel {
       children.push(el('label', { className: 'toggle rig-row' }, eyelids, ' Head has eyelids'));
     }
 
-    // Bone of the selected edges
-    const edges = [...this.host.selectedEdges()].filter((id) => doc.snapshot.edges.has(id));
-    if (template && edges.length) {
-      const names = new Set(edges.map((id) => doc.snapshot.edges.get(id)!.boneName ?? ''));
-      const boneSelect = el('select');
-      boneSelect.append(new Option('(none)', ''), ...template.bones.map((b) => new Option(b.name, b.name)));
-      if (names.size > 1) boneSelect.prepend(new Option('(mixed)', '\u0000'));
-      boneSelect.value = names.size > 1 ? '\u0000' : [...names][0];
-      boneSelect.onchange = () => {
-        if (boneSelect.value === '\u0000') return;
-        doc.edit(() => doc.setEdgeAttributes(edges, { boneName: boneSelect.value || undefined }));
-      };
-      children.push(
-        el('div', { className: 'rig-row' }, el('label', { textContent: edges.length > 1 ? `Bone (${edges.length} edges)` : 'Bone' }), boneSelect),
-      );
-    } else if (template) {
-      const assigned = new Set([...doc.snapshot.edges.values()].map((e) => e.boneName).filter(Boolean));
-      children.push(
-        el('p', {
-          className: 'rig-hint',
-          textContent: `${assigned.size} of ${template.bones.length} bones assigned. Select edges to assign a bone.`,
-        }),
-      );
-    }
+    if (template) children.push(...this.bones(template));
 
     // Animations
     children.push(el('h2', { textContent: 'Animations' }));
@@ -124,6 +120,8 @@ export class RigPanel {
       const playing = id === this.previewing;
       const play = el('button', { className: `icon${playing ? ' on' : ''}`, title: playing ? 'Stop' : 'Play', textContent: playing ? '■' : '▶' });
       play.onclick = () => this.preview(playing ? undefined : id);
+      const save = el('button', { className: 'icon', title: 'Export the model with only this animation (.glb)', textContent: '⤓' });
+      save.onclick = () => this.host.exportAnimation(id);
       const remove = el('button', { className: 'icon', title: 'Delete animation', textContent: '×' });
       remove.onclick = () => doc.edit(() => doc.removeAnimation(id));
       const row = el(
@@ -132,6 +130,7 @@ export class RigPanel {
         play,
         el('span', { className: 'part-name', textContent: animation.name || '(unnamed)' }),
         el('span', { className: 'part-meta', textContent: animation.type }),
+        save,
         remove,
       );
       row.ondblclick = () => this.preview(id);
@@ -168,6 +167,171 @@ export class RigPanel {
     this.container.replaceChildren(...children);
   }
 
+  /** A rigged mesh arrived: refresh the Skinned preview. */
+  meshChanged() {
+    const rigged = this.host.riggedMesh();
+    if (!rigged) return;
+    this.rigged = rigged;
+    this.render();
+  }
+
+  /** Assigns the selected edges to the bone picked in the tree (Enter); false if it could not. */
+  assignSelectedEdges(): boolean {
+    const doc = this.doc;
+    const edges = [...this.host.selectedEdges()].filter((id) => doc.snapshot.edges.has(id));
+    if (!this.selectedBone || !edges.length || !rigTemplates.has(this.rigType)) return false;
+    doc.edit(() => doc.setEdgeAttributes(edges, { boneName: this.selectedBone }));
+    return true;
+  }
+
+  /** The desktop's bone panel: bone tree, assignment, Template and Skinned previews. */
+  private bones(template: RigTemplate): HTMLElement[] {
+    const doc = this.doc;
+    if (this.selectedBone && !template.bones.some((b) => b.name === this.selectedBone)) this.selectedBone = undefined;
+    const edges = [...this.host.selectedEdges()].filter((id) => doc.snapshot.edges.has(id));
+    // edges picked on the canvas that all belong to one bone pick that bone
+    const edgeKey = edges.join();
+    if (edgeKey !== this.lastEdgeSelection) {
+      const names = new Set(edges.map((id) => doc.snapshot.edges.get(id)!.boneName ?? ''));
+      if (names.size === 1 && [...names][0]) this.selectedBone = [...names][0];
+      this.lastEdgeSelection = edgeKey;
+    }
+
+    // edges per bone; cut faces are profiles, not limbs
+    const counts = new Map<string, number>();
+    let total = 0;
+    let assigned = 0;
+    const unassigned: string[] = [];
+    for (const [id, edge] of doc.snapshot.edges) {
+      if (doc.part(edge.partId)?.target === 'CutFace') continue;
+      total++;
+      if (edge.boneName) {
+        assigned++;
+        counts.set(edge.boneName, (counts.get(edge.boneName) ?? 0) + 1);
+      } else unassigned.push(id);
+    }
+
+    const depth = new Map<string, number>();
+    for (const b of template.bones) depth.set(b.name, b.parent ? (depth.get(b.parent) ?? 0) + 1 : 0);
+    const tree = el('ul', { className: 'bone-tree' });
+    tree.setAttribute('role', 'listbox');
+    tree.setAttribute('aria-label', 'Bones');
+    for (const bone of template.bones) {
+      const count = counts.get(bone.name) ?? 0;
+      const li = el(
+        'li',
+        { className: `bone-row${count ? '' : ' none'}${bone.name === this.selectedBone ? ' selected' : ''}`, title: 'Right-click to clear assignments' },
+        el('span', { className: 'bone-name', textContent: bone.name }),
+        el('span', { className: 'bone-count', textContent: count ? `(${count})` : '(none)' }),
+      );
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(bone.name === this.selectedBone));
+      li.style.paddingLeft = `${6 + (depth.get(bone.name) ?? 0) * 12}px`;
+      li.onclick = () => {
+        this.selectedBone = bone.name;
+        this.render();
+      };
+      li.ondblclick = () => this.selectBoneEdges(bone.name);
+      li.oncontextmenu = (e) => {
+        e.preventDefault();
+        this.selectedBone = bone.name;
+        this.render();
+        this.showMenu(e.clientX, e.clientY, [
+          ['Clear assignments', () => this.clearBones([bone.name])],
+          ['Clear chain assignments', () => this.clearBones(chainOf(template, bone.name))],
+        ]);
+      };
+      tree.append(li);
+    }
+
+    const out: HTMLElement[] = [tree];
+    if (assigned < total) {
+      const bar = el('button', {
+        type: 'button',
+        className: 'assign-progress',
+        title: `${assigned}/${total} edges assigned. Click to select the unassigned edges.`,
+      });
+      bar.append(el('span', { className: 'assign-progress-fill' }));
+      (bar.firstChild as HTMLElement).style.width = `${total ? (100 * assigned) / total : 0}%`;
+      bar.onclick = () => this.host.selectEdges(unassigned);
+      out.push(el('div', { className: 'assign-progress-row' }, bar, el('span', { className: 'part-meta', textContent: `${assigned}/${total}` })));
+    }
+    const assign = el('button', {
+      type: 'button',
+      textContent: 'Assign selected edges (Enter)',
+      title: 'Assign the edges selected on the canvas to the bone picked above',
+      disabled: !this.selectedBone || !edges.length,
+    });
+    assign.onclick = () => this.assignSelectedEdges();
+    const select = el('button', {
+      type: 'button',
+      textContent: 'Select bone edges',
+      title: 'Select every edge assigned to the bone picked above (or double-click it)',
+      disabled: !this.selectedBone,
+    });
+    select.onclick = () => this.selectedBone && this.selectBoneEdges(this.selectedBone);
+    out.push(el('div', { className: 'bone-buttons' }, assign, select));
+
+    // previews, rebuilt only when what they show changes
+    const templateKey = `${template.type}|${this.selectedBone ?? ''}`;
+    if (templateKey !== this.shownTemplate) {
+      this.templateView.show(templateObjects(template, this.selectedBone));
+      this.shownTemplate = templateKey;
+    }
+    out.push(el('h3', { className: 'bone-view-title', textContent: 'Template' }), this.templateView.element);
+    out.push(el('h3', { className: 'bone-view-title', textContent: 'Skinned' }));
+    const rigged = this.rigged;
+    if (rigged) {
+      if (this.shownSkin?.rig !== rigged.rig || this.shownSkin.bone !== this.selectedBone) {
+        this.skinnedView.show(skinnedObjects(rigged.positions, rigged.rig, this.selectedBone));
+        this.shownSkin = { rig: rigged.rig, bone: this.selectedBone };
+      }
+      out.push(this.skinnedView.element);
+      out.push(el('p', { className: 'rig-hint', textContent: 'Red: moved fully by the picked bone; blue: partly; grey: not at all.' }));
+    } else {
+      out.push(el('p', { className: 'rig-hint', textContent: 'Shown once the model is rigged: assign bones to edges (Texture or an animation rigs it).' }));
+    }
+    return out;
+  }
+
+  private selectBoneEdges(bone: string) {
+    this.host.selectEdges([...this.doc.snapshot.edges].filter(([, e]) => e.boneName === bone).map(([id]) => id));
+  }
+
+  private clearBones(names: string[]) {
+    const doc = this.doc;
+    const set = new Set(names);
+    const edges = [...doc.snapshot.edges].filter(([, e]) => e.boneName && set.has(e.boneName)).map(([id]) => id);
+    if (edges.length) doc.edit(() => doc.setEdgeAttributes(edges, { boneName: undefined }));
+  }
+
+  private showMenu(x: number, y: number, items: [string, () => void][]) {
+    this.menu?.remove();
+    const menu = el('div', { className: 'context-menu' });
+    menu.setAttribute('role', 'menu');
+    for (const [label, action] of items) {
+      const b = el('button', { type: 'button', textContent: label });
+      b.setAttribute('role', 'menuitem');
+      b.onclick = () => {
+        menu.remove();
+        action();
+      };
+      menu.append(b);
+    }
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+    document.body.append(menu);
+    this.menu = menu;
+    const close = (e: Event) => {
+      if (menu.contains(e.target as Node)) return;
+      menu.remove();
+      window.removeEventListener('pointerdown', close, true);
+      window.removeEventListener('keydown', close, true);
+    };
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', close, true);
+  }
+
   /** Name, timing and parameters of an animation. */
   private editor(id: string): HTMLElement {
     const doc = this.doc;
@@ -196,6 +360,13 @@ export class RigPanel {
     if (!info) box.append(el('p', { className: 'rig-hint', textContent: `Unknown animation type ${animation.type}` }));
     return box;
   }
+}
+
+/** A bone and every bone below it. */
+function chainOf(template: RigTemplate, name: string): string[] {
+  const out = [name];
+  for (const b of template.bones) if (out.includes(b.parent)) out.push(b.name);
+  return out;
 }
 
 function formatValue(v: number, step: number) {

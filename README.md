@@ -17,7 +17,12 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 | `src/document/document.ts` | Editing: add/connect/move/resize/delete nodes, part merge and split, part flags, undo/redo, .ds3 save |
 | `src/document/dirty.ts` | Diffs each snapshot against the last generated one to set `__dirty`, so only changed parts rebuild |
 | `src/editor/skeleton-view.ts` | The 2D skeleton editor (front and side profiles on one canvas) |
-| `src/editor/parts-panel.ts` | Component tree: groups (group, ungroup, reorder, nest), combine modes, colour, visibility, lock, part flags, role, cut face, rotation and deform |
+| `src/editor/parts-panel.ts` | Component tree: groups (group, ungroup, reorder, nest), colour, visibility, lock |
+| `src/editor/part-options.ts` | Properties of the selected part or group: the desktop's options per role (cut face, deform, material, paint, hair, imported model, texture image, ornament, shading, equipment slot, stitching, wrap) |
+| `src/editor/thumbnails.ts` | Part and group thumbnails from the core's per-component preview meshes |
+| `src/editor/bone-views.ts` | The Rig tab's Template and Skinned previews (the desktop's bone panel) |
+| `src/splitter.ts` | Resizable panes (sizes remembered) |
+| `src/editor/scene-edit.ts` | Editing in the 3D view: click to select a part, drag node handles |
 | `src/engine/` | Worker hosting the WASM engine, and the page-side client |
 | `src/document/assets.ts` | The .ds3 assets the engine needs: imported models (.glb) and images |
 | `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
@@ -32,7 +37,7 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 git submodule update --init
 npm install
 npm run build:engine     # needs emsdk (https://emscripten.org), e.g. ~/emsdk
-npm run fetch:models     # test models into public/models
+npm run fetch:models     # test models into public/models (reference photos as JPEG; --original keeps them as upstream)
 npm run dev              # http://localhost:5173
 npm test                 # all of the below
 npm run test:snapshot    # XML and .ds3 round trips are lossless
@@ -76,6 +81,25 @@ Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the d
   y 0..1 in canvas units, as the desktop's turnaround image does, so models made there line
   up. Any image the browser can read is stored as PNG. Setting it marks the document
   modified, but it is not an undo step (nor is it on the desktop).
+- **Part and group options follow the desktop's.** `part-options.ts` mirrors
+  `component_property_widget.cc`: the same sections for the same roles, ranges and
+  defaults. A value equal to the core's default is removed rather than written.
+- **3D picking uses the skeleton.** Upstream no longer reports which node each triangle came
+  from, so a click on the mesh selects the part whose bone (an edge as a capsule of its
+  nodes' radii) lies nearest the point hit.
+- **The engine silences std::cout and std::cerr** (unless built with `-DDUST3D_LOG=ON`).
+  Third-party code behind wraps writes progress there directly, and every line would be
+  proxied from its pthread to the runtime thread.
+- **Reference images can be JPEG.** The `.ds3` entry is always `canvas.png`, as the desktop
+  names it, but the bytes may be a JPEG: the editor keeps a JPEG or PNG as loaded and stores
+  other formats as JPEG when opaque. The example models' photos are re-encoded the same way
+  (`tools/shrink-references.ts`, with a small baseline encoder in `tools/jpeg.ts`), 16 MB → 3.3 MB.
+- **Thumbnails come from the core.** Each generation returns the preview mesh of every
+  component it rebuilt (`MeshGenerator::generatedComponentPreviews`, what the desktop
+  renders its part grid from), so an edit re-renders only the thumbnails it changed.
+- **Two layouts.** Side by side (the default), or the desktop's overlay with the skeleton
+  over the 3D view (Alt hands the pointer to the 3D view). The X/Y/Z and radius locks act
+  in the document's move and resize operations, so they hold in every view.
 - **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
   `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
   `-DDUST3D_LOG=ON` brings it back).

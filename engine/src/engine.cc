@@ -29,6 +29,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <iostream>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -38,6 +39,18 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifndef DUST3D_LOG
+// The bundled third-party code (the autoremesher behind wraps) writes progress straight
+// to std::cerr and std::cout, bypassing dust3dDebug (see quiet_debug.h). Every line
+// would be proxied from its pthread to the runtime thread: a cloth wrap writes hundreds
+// of thousands. Failed streams make those writes no-ops.
+static const bool g_quietStreams = [] {
+    std::cout.setstate(std::ios::badbit);
+    std::cerr.setstate(std::ios::badbit);
+    return true;
+}();
+#endif
 
 namespace {
 
@@ -96,7 +109,44 @@ struct Result {
     std::vector<float> matrices;
     float groundOffset = 0;
     std::string rigError;
+    // Generation results: the core's preview mesh of each component it regenerated (the
+    // desktop's part thumbnails). JSON [{"id","vertices","indices"}...]; per preview, xyz
+    // then rgb per vertex in previewFloats, triangle indices in previewIndices.
+    std::string previewJson;
+    std::vector<float> previewFloats;
+    std::vector<uint32_t> previewIndices;
 };
+
+std::string jsonString(const std::string& s);
+
+void buildPreviews(dust3d::MeshGenerator& generator, Result& result)
+{
+    const auto& previews = generator.generatedComponentPreviews();
+    result.previewJson = "[";
+    bool first = true;
+    for (const auto& id : generator.generatedPreviewComponentIds()) {
+        auto it = previews.find(id);
+        if (it == previews.end() || !it->second.cutFaceTemplate.empty())
+            continue; // cut faces are drawn from their points, as in the options
+        const auto& preview = it->second;
+        const size_t indexStart = result.previewIndices.size();
+        for (const auto& face : preview.triangles) {
+            for (size_t j = 2; j < face.size(); ++j) // fan, should a face not be a triangle
+                result.previewIndices.insert(result.previewIndices.end(), { (uint32_t)face[0], (uint32_t)face[j - 1], (uint32_t)face[j] });
+        }
+        for (const auto& v : preview.vertices)
+            result.previewFloats.insert(result.previewFloats.end(), { (float)v.x(), (float)v.y(), (float)v.z() });
+        for (size_t i = 0; i < preview.vertices.size(); ++i) {
+            const auto& c = i < preview.vertexProperties.size() ? std::get<0>(preview.vertexProperties[i]) : preview.color;
+            result.previewFloats.insert(result.previewFloats.end(), { (float)c.r(), (float)c.g(), (float)c.b() });
+        }
+        result.previewJson += (first ? "" : ",") + std::string("{\"id\":") + jsonString(id.toString())
+            + ",\"vertices\":" + std::to_string(preview.vertices.size())
+            + ",\"indices\":" + std::to_string(result.previewIndices.size() - indexStart) + "}";
+        first = false;
+    }
+    result.previewJson += "]";
+}
 
 std::string jsonString(const std::string& s)
 {
@@ -243,6 +293,7 @@ void generate(int requestId, std::string xml, bool rootDirty)
             generator.setGeneratedCacheContext(g_cache.get());
             generator.setId((uint64_t)requestId);
             generator.generate();
+            buildPreviews(generator, *result);
             std::unique_ptr<dust3d::Object> object(generator.takeObject());
             if (object) {
                 buildResult(*object, *result);
@@ -494,6 +545,11 @@ EMSCRIPTEN_KEEPALIVE float* d3_result_colors(Result* r) { return r->colors.data(
 EMSCRIPTEN_KEEPALIVE uint32_t d3_result_edge_float_count(Result* r) { return (uint32_t)r->edges.size(); }
 EMSCRIPTEN_KEEPALIVE float* d3_result_edges(Result* r) { return r->edges.data(); }
 EMSCRIPTEN_KEEPALIVE const char* d3_result_log(Result* r) { return r->log.c_str(); }
+EMSCRIPTEN_KEEPALIVE const char* d3_result_preview_json(Result* r) { return r->previewJson.c_str(); }
+EMSCRIPTEN_KEEPALIVE uint32_t d3_result_preview_float_count(Result* r) { return (uint32_t)r->previewFloats.size(); }
+EMSCRIPTEN_KEEPALIVE float* d3_result_preview_floats(Result* r) { return r->previewFloats.data(); }
+EMSCRIPTEN_KEEPALIVE uint32_t d3_result_preview_index_count(Result* r) { return (uint32_t)r->previewIndices.size(); }
+EMSCRIPTEN_KEEPALIVE uint32_t* d3_result_preview_indices(Result* r) { return r->previewIndices.data(); }
 EMSCRIPTEN_KEEPALIVE void d3_result_free(Result* r) { delete r; }
 
 } // extern "C"

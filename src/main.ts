@@ -1,10 +1,15 @@
 import { DirtyTracker } from './document/dirty.ts';
-import { type ChangeKind, EditorDocument } from './document/document.ts';
+import { type ChangeKind, EditorDocument, editLocks } from './document/document.ts';
+import { referenceImageBytes } from './files.ts';
+import { splitter } from './splitter.ts';
 import { isTrue, serializeSnapshotXml } from './document/snapshot.ts';
 import { PartsPanel } from './editor/parts-panel.ts';
+import { Thumbnails } from './editor/thumbnails.ts';
+import { SceneEditor } from './editor/scene-edit.ts';
 import { RigPanel } from './editor/rig-panel.ts';
 import { type EditMode, SkeletonView, isTyping } from './editor/skeleton-view.ts';
 import { EngineClient, type GenerateResult } from './engine/client.ts';
+import type { MeshBuffers } from './engine/protocol.ts';
 import { toThreeClip, Viewer } from './viewer.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -17,6 +22,14 @@ const ui = {
   file: $<HTMLInputElement>('file-input'),
   modeSelect: $<HTMLButtonElement>('mode-select'),
   modeAdd: $<HTMLButtonElement>('mode-add'),
+  workspace: $<HTMLElement>('workspace'),
+  lockX: $<HTMLButtonElement>('lock-x'),
+  lockY: $<HTMLButtonElement>('lock-y'),
+  lockZ: $<HTMLButtonElement>('lock-z'),
+  lockRadius: $<HTMLButtonElement>('lock-radius'),
+  layoutToggle: $<HTMLButtonElement>('layout-toggle'),
+  splitSkeleton: $<HTMLElement>('split-skeleton'),
+  splitParts: $<HTMLElement>('split-parts'),
   undo: $<HTMLButtonElement>('undo-button'),
   redo: $<HTMLButtonElement>('redo-button'),
   select: $<HTMLSelectElement>('model-select'),
@@ -27,6 +40,7 @@ const ui = {
   viewport: $<HTMLElement>('viewport'),
   parts: $<HTMLElement>('parts-pane'),
   wireframe: $<HTMLInputElement>('wireframe-toggle'),
+  wireframeWidth: $<HTMLInputElement>('wireframe-width'),
   texture: $<HTMLInputElement>('texture-toggle'),
   bones: $<HTMLInputElement>('bones-toggle'),
   referenceButton: $<HTMLButtonElement>('reference-button'),
@@ -47,20 +61,70 @@ let unsubscribe = () => {};
 const viewer = new Viewer(ui.viewport);
 const engine = new EngineClient();
 const skeleton = new SkeletonView(ui.skeleton, doc);
-const parts = new PartsPanel(ui.parts, doc, {
+const scene = new SceneEditor(viewer, doc, {
+  selectedNodeIds: () => skeleton.selectionNodeIds(),
+  selectNodes: (ids, additive) => skeleton.select(ids, [], additive),
+});
+
+// The right column: Parts (the component tree, the selection's properties below it) and
+// Rig (bones and animations, which concern the whole model) as tabs.
+const tabBar = document.createElement('div');
+tabBar.className = 'side-tabs top-tabs';
+tabBar.setAttribute('role', 'tablist');
+const partsPage = document.createElement('section');
+partsPage.className = 'side-page parts-page';
+const treeContainer = document.createElement('div');
+treeContainer.className = 'tree-container';
+const treeSplitter = document.createElement('div');
+treeSplitter.className = 'splitter splitter-y';
+treeSplitter.setAttribute('role', 'separator');
+treeSplitter.title = 'Drag to resize; double-click to reset';
+const optionsContainer = document.createElement('section');
+optionsContainer.className = 'side-panel';
+optionsContainer.setAttribute('aria-label', 'Properties');
+partsPage.append(treeContainer, treeSplitter, optionsContainer);
+const rigContainer = document.createElement('section');
+rigContainer.className = 'side-page side-panel rig-panel';
+ui.parts.append(tabBar, partsPage, rigContainer);
+const tabs: [string, HTMLElement][] = [
+  ['Parts', partsPage],
+  ['Rig', rigContainer],
+];
+function showTab(name: string) {
+  for (const [label, panel] of tabs) panel.hidden = label !== name;
+  for (const b of tabBar.querySelectorAll<HTMLButtonElement>('button[role=tab]')) b.setAttribute('aria-selected', String(b.textContent === name));
+  tabBar.classList.toggle('on-parts', name === 'Parts');
+  localStorage.setItem('dust3d.sideTab', name);
+}
+for (const [label, panel] of tabs) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.setAttribute('role', 'tab');
+  b.onclick = () => showTab(label);
+  panel.setAttribute('role', 'tabpanel');
+  tabBar.append(b);
+}
+showTab(localStorage.getItem('dust3d.sideTab') === 'Rig' ? 'Rig' : 'Parts');
+
+const thumbnails = new Thumbnails();
+const parts = new PartsPanel(treeContainer, optionsContainer, doc, {
   selectedPartIds: () => skeleton.selectedPartIds(),
   selectParts: (partIds, additive) => {
     const parts = new Set(partIds);
     const ids = [...doc.snapshot.nodes.values()].filter((n) => parts.has(n.partId)).map((n) => n.id);
     skeleton.select(ids, [], additive);
   },
-});
-const rigContainer = document.createElement('section');
-rigContainer.className = 'rig-panel';
-ui.parts.append(rigContainer);
+  setStatus: (text, error) => setStatus(text, error),
+}, thumbnails);
+thumbnails.onChange = () => parts.refreshThumbnails();
+tabBar.append(parts.viewSwitch); // list / grid, shown on the Parts tab
 const rigPanel = new RigPanel(rigContainer, doc, {
   selectedEdges: () => skeleton.selectedEdges,
   onPreview: () => void updatePreview(),
+  exportAnimation: (id) => void exportGlb(id),
+  selectEdges: (ids) => skeleton.select([], ids),
+  riggedMesh: () => viewer.riggedMesh,
 });
 
 // ---------------------------------------------------------------------------------
@@ -98,8 +162,17 @@ function scheduleTexture() {
 }
 
 /** Play the animation the rig panel previews on the current rig (or show the rest pose). */
+/** A generated mesh not shown yet, because a clip is playing (see onResult). */
+let heldMesh: MeshBuffers | undefined;
+function showHeldMesh() {
+  if (!heldMesh) return;
+  viewer.setMesh(heldMesh);
+  heldMesh = undefined;
+}
+
 async function updatePreview() {
   const animation = rigPanel.previewing ? doc.snapshot.animations.get(rigPanel.previewing) : undefined;
+  if (!animation) showHeldMesh();
   const job = ++animationJob;
   const rig = viewer.rig;
   if (!animation || !rig) {
@@ -140,13 +213,30 @@ function requestGenerate() {
   if (reset) tracker.reset();
   const { xml, rootDirty } = tracker.engineInput(doc.snapshot);
   engine.generate(xml, { rootDirty, resetCache: reset });
+  // most results arrive in well under a second; say so when one doesn't (wraps take long)
+  const started = performance.now();
+  clearInterval(busyTimer);
+  busyTimer = window.setInterval(() => {
+    const seconds = (performance.now() - started) / 1000;
+    if (seconds > 0.3) setStatus(`Generating… ${seconds.toFixed(0)} s`);
+  }, 250);
 }
+let busyTimer = 0;
 
 engine.onResult = (result: GenerateResult) => {
   inFlight = false;
+  clearInterval(busyTimer);
   latestMeshId = result.id;
   texturedId = 0;
-  viewer.setMesh(result.mesh, { frame: frameNext });
+  thumbnails.update(result.previews);
+  // While a clip plays, keep it playing until the new mesh is rigged and its clip made
+  // (onTexture, then updatePreview), so the preview runs on while you edit.
+  if (viewer.animating && rigPanel.previewing && !frameNext) {
+    heldMesh = result.mesh;
+  } else {
+    heldMesh = undefined;
+    viewer.setMesh(result.mesh, { frame: frameNext });
+  }
   frameNext = undefined;
   ui.triangles.textContent = (result.mesh.positions.length / 9).toLocaleString();
   ui.engineMs.textContent = `${result.engineMs.toFixed(1)} ms`;
@@ -159,14 +249,17 @@ engine.onResult = (result: GenerateResult) => {
 };
 engine.onTexture = (result) => {
   if (result.id !== latestMeshId || inFlight) return; // superseded
+  heldMesh = undefined;
   if (result.status === 1 && result.mesh) {
     texturedId = result.id;
     viewer.setTexturedMesh(result.mesh);
+    rigPanel.meshChanged();
     ui.textureMs.textContent = `${result.engineMs.toFixed(0)} ms`;
     if (result.mesh.rigError) setStatus(`Rig: ${result.mesh.rigError}`, true);
     else if (rigPanel.rigType !== 'None' && !result.mesh.rig) setStatus('Rig: assign bones to edges to rig the model', true);
     void updatePreview();
   } else if (result.status === 0) {
+    showHeldMesh();
     ui.textureMs.textContent = 'failed';
     console.warn('dust3d: texturing failed', result.log);
   }
@@ -191,8 +284,10 @@ function setDocument(next: EditorDocument) {
   doc = next;
   unsubscribe = doc.onChange(onDocumentChange);
   skeleton.setDocument(doc);
+  thumbnails.clear(); // the engine's cache is reset too, so all come again
   parts.setDocument(doc);
   rigPanel.setDocument(doc);
+  scene.setDocument(doc);
   void showReference();
   lastMeshKey = meshKey();
   resetNext = true;
@@ -210,6 +305,8 @@ function meshKey() {
 
 function onDocumentChange(kind: ChangeKind) {
   if (kind === 'state') return updateChrome();
+  // (the edit that uses it follows, and its generation waits for these)
+  if (kind === 'assets') return engine.setAssets(doc.assets);
   if (kind === 'reference') {
     updateChrome();
     return void showReference();
@@ -217,6 +314,7 @@ function onDocumentChange(kind: ChangeKind) {
   skeleton.documentChanged();
   parts.render();
   rigPanel.documentChanged();
+  scene.update();
   updateChrome();
   const key = meshKey();
   if (key === lastMeshKey) return void updatePreview();
@@ -295,13 +393,9 @@ async function setReferenceFrom(file: File) {
   const target = doc;
   const edit = ++referenceEdit;
   try {
-    const bitmap = await createImageBitmap(file);
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const png = file.type === 'image/png' ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+    const image = await referenceImageBytes(file);
     // dropped when the document was switched or the reference set again meanwhile
-    if (target === doc && edit === referenceEdit) doc.setReferenceImage(png);
+    if (target === doc && edit === referenceEdit) doc.setReferenceImage(image);
   } catch {
     setStatus(`${file.name}: not an image this browser can read`, true);
   }
@@ -324,14 +418,17 @@ function textureToggled() {
   scheduleTexture();
 }
 
-async function exportGlb() {
+/** The model as .glb; rigged, with its skin and every animation, or only `animationId`'s. */
+async function exportGlb(animationId?: string) {
   if (!viewer.triangleCount) return setStatus('Nothing to export yet', true);
   // Rigged: with the skin and every animation (as the desktop's glTF export).
   const rig = viewer.rig;
   const clips = [];
+  const only = animationId ? doc.snapshot.animations.get(animationId) : undefined;
+  if (animationId && !rig) return setStatus('Export: the model is not rigged yet', true);
   if (rig) {
     const forId = texturedId;
-    for (const animation of doc.snapshot.animations.values()) {
+    for (const animation of only ? [only] : doc.snapshot.animations.values()) {
       const { id: _id, name, type, ...params } = animation;
       const result = await engine.animate(forId, type, params);
       if (result.status === 1 && result.clip) clips.push(toThreeClip(name, rig, result.clip));
@@ -340,7 +437,8 @@ async function exportGlb() {
   } else if (rigPanel.rigType !== 'None' && wantsTextureJob()) {
     setStatus('Exporting without the rig: it is not ready yet', true);
   }
-  download(await viewer.exportGlb(baseName(), clips), `${baseName()}.glb`);
+  const file = only ? `${baseName()}-${(only.name || only.type).replace(/[^\w.-]+/g, '_')}` : baseName();
+  download(await viewer.exportGlb(baseName(), clips), `${file}.glb`);
 }
 
 // ---------------------------------------------------------------------------------
@@ -371,10 +469,11 @@ skeleton.onModeChange = (mode) => {
 skeleton.onSelectionChange = () => {
   parts.render();
   rigPanel.render();
+  scene.update();
 };
 ui.bones.onchange = () => (viewer.bones = ui.bones.checked);
 // For poking at the app from the console in development.
-if (import.meta.env.DEV) Object.assign(window, { dust3d: { get doc() { return doc; }, viewer, skeleton, rigPanel, engine } });
+if (import.meta.env.DEV) Object.assign(window, { dust3d: { get doc() { return doc; }, viewer, skeleton, rigPanel, engine, scene, thumbnails } });
 
 // ---------------------------------------------------------------------------------
 // Wiring
@@ -391,19 +490,92 @@ ui.file.onchange = () => {
   ui.file.value = '';
 };
 ui.save.onclick = save;
-ui.exportGlb.onclick = exportGlb;
+ui.exportGlb.onclick = () => void exportGlb();
 ui.modeSelect.onclick = () => setMode('select');
 ui.modeAdd.onclick = () => setMode('add');
 ui.undo.onclick = () => doc.undo();
 ui.redo.onclick = () => doc.redo();
-ui.wireframe.onchange = () => (viewer.wireframe = ui.wireframe.checked);
+ui.wireframe.onchange = () => {
+  viewer.wireframe = ui.wireframe.checked;
+  ui.wireframeWidth.hidden = !ui.wireframe.checked;
+};
+ui.wireframeWidth.value = localStorage.getItem('dust3d.wireframeWidth') ?? ui.wireframeWidth.value;
+viewer.wireframeWidth = Number(ui.wireframeWidth.value);
+ui.wireframeWidth.oninput = () => {
+  viewer.wireframeWidth = Number(ui.wireframeWidth.value);
+  localStorage.setItem('dust3d.wireframeWidth', ui.wireframeWidth.value);
+};
 ui.texture.onchange = textureToggled;
 ui.help.onclick = () => ui.helpDialog.showModal();
 ui.select.onchange = () => ui.select.value && openUrl(ui.select.value);
 
-window.addEventListener('beforeunload', (e) => {
-  if (doc.modified) e.preventDefault();
+// Unsaved changes: ask before leaving. Not in development, where it would block reloads
+// (yours and Vite's after a code change).
+if (!import.meta.env.DEV) {
+  window.addEventListener('beforeunload', (e) => {
+    if (doc.modified) e.preventDefault();
+  });
+}
+
+// ---------------------------------------------------------------------------------
+// Layout: side by side or overlaid (the desktop's), and the panes' sizes.
+
+const toolstripWidth = () => ui.workspace.querySelector<HTMLElement>('.toolstrip')!.offsetWidth;
+splitter(ui.splitSkeleton, {
+  axis: 'x',
+  key: 'dust3d.size.skeleton',
+  direction: 1,
+  min: 220,
+  max: () => ui.workspace.clientWidth - toolstripWidth() - ui.parts.offsetWidth - 220,
+  current: () => ui.skeleton.offsetWidth,
+  apply: (size) => ui.workspace.style.setProperty('--skeleton-width', size === undefined ? '' : `${size}px`),
 });
+splitter(ui.splitParts, {
+  axis: 'x',
+  key: 'dust3d.size.parts',
+  direction: -1,
+  min: 200,
+  max: () => Math.max(200, Math.min(640, ui.workspace.clientWidth / 2)),
+  current: () => ui.parts.offsetWidth,
+  apply: (size) => ui.workspace.style.setProperty('--parts-width', size === undefined ? '' : `${size}px`),
+});
+splitter(treeSplitter, {
+  axis: 'y',
+  key: 'dust3d.size.tree',
+  direction: 1,
+  min: 90,
+  max: () => partsPage.clientHeight - 120,
+  current: () => treeContainer.offsetHeight,
+  apply: (size) => (treeContainer.style.flex = size === undefined ? '' : `0 0 ${size}px`),
+});
+
+function setOverlay(on: boolean) {
+  ui.workspace.classList.toggle('overlay', on);
+  ui.layoutToggle.setAttribute('aria-pressed', String(on));
+  localStorage.setItem('dust3d.layout', on ? 'overlay' : 'split');
+}
+setOverlay(localStorage.getItem('dust3d.layout') === 'overlay');
+ui.layoutToggle.onclick = () => setOverlay(!ui.workspace.classList.contains('overlay'));
+// Overlaid, Alt hands the pointer to the 3D view under the skeleton (orbit, pick, zoom).
+const orbitKey = (e: KeyboardEvent) => ui.workspace.classList.toggle('orbit', e.altKey);
+window.addEventListener('keydown', orbitKey);
+window.addEventListener('keyup', orbitKey);
+window.addEventListener('blur', () => ui.workspace.classList.remove('orbit'));
+
+// The desktop's axis and radius locks (document.ts editLocks).
+const lockButtons: [keyof typeof editLocks, HTMLButtonElement][] = [
+  ['x', ui.lockX],
+  ['y', ui.lockY],
+  ['z', ui.lockZ],
+  ['radius', ui.lockRadius],
+];
+function toggleLock(lock: keyof typeof editLocks) {
+  editLocks[lock] = !editLocks[lock];
+  for (const [name, button] of lockButtons) button.setAttribute('aria-pressed', String(editLocks[name]));
+  const on = lockButtons.filter(([name]) => editLocks[name]).map(([name]) => (name === 'radius' ? 'radius' : name.toUpperCase()));
+  setStatus(on.length ? `Locked: ${on.join(', ')}` : 'Locks off');
+}
+for (const [name, button] of lockButtons) button.onclick = () => toggleLock(name);
 
 window.addEventListener('keydown', (e) => {
   if (isTyping(e) || ui.helpDialog.open) return;
@@ -444,12 +616,19 @@ window.addEventListener('keydown', (e) => {
       return handled(), ui.helpDialog.showModal();
   }
   switch (key) {
+    case 'x':
+    case 'y':
+    case 'z':
+      return handled(), toggleLock(e.key as 'x' | 'y' | 'z');
+    case 'enter':
+      if (!rigContainer.hidden && rigPanel.assignSelectedEdges()) handled();
+      return;
     case 'a': return handled(), setMode('add');
     case 's': return handled(), setMode('select');
     case 'f': return handled(), skeleton.fit();
     case 'w':
       ui.wireframe.checked = !ui.wireframe.checked;
-      viewer.wireframe = ui.wireframe.checked;
+      ui.wireframe.onchange!(new Event('change'));
       return handled();
     case 't':
       ui.texture.checked = !ui.texture.checked;

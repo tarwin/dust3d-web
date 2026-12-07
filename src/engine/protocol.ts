@@ -20,6 +20,19 @@ export interface MeshBuffers {
   edges: Float32Array;
 }
 
+/**
+ * The core's preview meshes of the components it regenerated (the desktop's part
+ * thumbnails), in the core's space, not normalised. A component missing from a result
+ * kept its previous preview; one with no triangles has nothing to show.
+ */
+export interface ComponentPreviews {
+  components: { id: string; vertices: number; indices: number }[];
+  /** per component in order: xyz per vertex, then rgb per vertex */
+  floats: Float32Array;
+  /** per component in order: triangle vertex indices (into its own vertices) */
+  indices: Uint32Array;
+}
+
 export interface RgbaImage {
   width: number;
   height: number;
@@ -99,6 +112,7 @@ export type FromEngine =
       ms: number;
       log: string;
       mesh: MeshBuffers;
+      previews: ComponentPreviews;
     }
   | {
       type: 'texture';

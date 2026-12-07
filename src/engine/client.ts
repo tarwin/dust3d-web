@@ -1,6 +1,6 @@
 // Page-side handle on the engine worker.
 
-import type { AnimationClipData, AnimationTypeInfo, FromEngine, MeshBuffers, TexturedMesh, ToEngine } from './protocol.ts';
+import type { AnimationClipData, AnimationTypeInfo, ComponentPreviews, FromEngine, MeshBuffers, TexturedMesh, ToEngine } from './protocol.ts';
 
 export interface AnimationResult {
   job: number;
@@ -19,6 +19,8 @@ export interface GenerateResult {
   roundTripMs: number;
   log: string;
   mesh: MeshBuffers;
+  /** the core's previews of the components this generation rebuilt */
+  previews: ComponentPreviews;
 }
 
 export interface TextureResult {
@@ -69,6 +71,7 @@ export class EngineClient {
             roundTripMs: performance.now() - sent,
             log: message.log,
             mesh: message.mesh,
+            previews: message.previews,
           });
         }
       };

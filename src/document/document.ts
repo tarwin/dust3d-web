@@ -45,14 +45,23 @@ export interface Asset {
 
 const HISTORY_LIMIT = 200;
 const REFERENCE_IMAGE = 'canvas.png';
+const assetId = (name: string) => /^(?:images|models)\/(\{[^}]+\})\./.exec(name)?.[1];
 
-/** content: the snapshot changed; state: undo/redo/saved state; reference: the reference image. */
-export type ChangeKind = 'content' | 'state' | 'reference';
+/** content: the snapshot changed; state: undo/redo/saved state; reference: the reference image; assets: an image or model was added. */
+export type ChangeKind = 'content' | 'state' | 'reference' | 'assets';
+
+/**
+ * The desktop's X, Y, Z and radius locks: while one is on, moving nodes (or the origin)
+ * leaves that coordinate alone, or resizing does nothing. Editor state, not saved.
+ */
+export const editLocks = { x: false, y: false, z: false, radius: false };
 
 export class EditorDocument {
   snapshot: Snapshot;
   /** Everything in the .ds3 besides model.xml (images, imported models, canvas.png). */
   assets: Asset[];
+  /** Asset names added since loading. */
+  private addedAssets = new Set<string>();
   name: string;
 
   // History entries carry the id of the state they hold, so undoing back to the saved
@@ -88,7 +97,10 @@ export class EditorDocument {
     const model = new TextEncoder().encode(serializeSnapshotXml(this.snapshot));
     this.savedState = this.state;
     this.emit('state');
-    return writeDs3([{ name: 'model.xml', type: 'model', data: model }, ...this.assets]);
+    // files added in this session that nothing uses (an undone pick) stay out
+    const used = this.usedAssetIds();
+    const kept = this.assets.filter((a) => !this.addedAssets.has(a.name) || used.has(assetId(a.name) ?? ''));
+    return writeDs3([{ name: 'model.xml', type: 'model', data: model }, ...kept]);
   }
 
   get modified(): boolean {
@@ -293,12 +305,15 @@ export class EditorDocument {
 
   // -------------------------------------------------------------------------------
   // Skeleton edits (call inside edit() or a gesture)
+  // Moves and radius changes respect editLocks (the desktop's X/Y/Z and radius locks).
 
   setOrigin(origin: { x: number; y: number; z: number }) {
     const c = this.snapshot.canvas;
-    c.originX = formatNumber(origin.x);
-    c.originY = formatNumber(origin.y);
-    c.originZ = formatNumber(origin.z);
+    const current = this.origin;
+    const keep = (axis: 'x' | 'y' | 'z') => !!current && editLocks[axis];
+    if (!keep('x')) c.originX = formatNumber(origin.x);
+    if (!keep('y')) c.originY = formatNumber(origin.y);
+    if (!keep('z')) c.originZ = formatNumber(origin.z);
     this.touch();
   }
 
@@ -354,9 +369,9 @@ export class EditorDocument {
     for (const id of ids) {
       const n = this.snapshot.nodes.get(id);
       if (!n || this.isPartLocked(n.partId)) continue;
-      if (by.x) n.x = formatNumber(Number(n.x) + by.x);
-      if (by.y) n.y = formatNumber(Number(n.y) + by.y);
-      if (by.z) n.z = formatNumber(Number(n.z) + by.z);
+      if (by.x && !editLocks.x) n.x = formatNumber(Number(n.x) + by.x);
+      if (by.y && !editLocks.y) n.y = formatNumber(Number(n.y) + by.y);
+      if (by.z && !editLocks.z) n.z = formatNumber(Number(n.z) + by.z);
     }
     this.touch();
   }
@@ -365,14 +380,15 @@ export class EditorDocument {
     for (const [id, p] of positions) {
       const n = this.snapshot.nodes.get(id);
       if (!n || this.isPartLocked(n.partId)) continue;
-      if (p.x !== undefined) n.x = formatNumber(p.x);
-      if (p.y !== undefined) n.y = formatNumber(p.y);
-      if (p.z !== undefined) n.z = formatNumber(p.z);
+      if (p.x !== undefined && !editLocks.x) n.x = formatNumber(p.x);
+      if (p.y !== undefined && !editLocks.y) n.y = formatNumber(p.y);
+      if (p.z !== undefined && !editLocks.z) n.z = formatNumber(p.z);
     }
     this.touch();
   }
 
   addRadius(ids: Iterable<string>, delta: number) {
+    if (editLocks.radius) return;
     for (const id of ids) {
       const n = this.snapshot.nodes.get(id);
       if (!n || this.isPartLocked(n.partId)) continue;
@@ -382,6 +398,7 @@ export class EditorDocument {
   }
 
   setRadius(ids: Iterable<string>, radius: number) {
+    if (editLocks.radius) return;
     for (const id of ids) {
       const n = this.snapshot.nodes.get(id);
       if (!n || this.isPartLocked(n.partId)) continue;
@@ -425,13 +442,34 @@ export class EditorDocument {
     this.touch();
   }
 
-  /** The turnaround (reference) image, a PNG, as the desktop saves it (canvas.png). */
+  /**
+   * Adds an image (images/<id>.png) or imported model (models/<id>.glb) and returns its id,
+   * for a component's colorImageId or a part's importedModelId. Not an undo step: an
+   * asset nothing refers to is left out when saving.
+   */
+  addAsset(kind: 'image' | 'model', data: Uint8Array): string {
+    const id = newId();
+    const name = kind === 'image' ? `images/${id}.png` : `models/${id}.glb`;
+    this.assets.push({ name, type: 'asset', data });
+    this.addedAssets.add(name);
+    this.emit('assets');
+    return id;
+  }
+
+  private usedAssetIds(): Set<string> {
+    const used = new Set<string>();
+    for (const c of this.snapshot.components.values()) if (c.colorImageId) used.add(c.colorImageId);
+    for (const p of this.snapshot.parts.values()) if (p.importedModelId) used.add(p.importedModelId);
+    return used;
+  }
+
+  /** The turnaround (reference) image, as the desktop saves it (canvas.png: a PNG, or a JPEG). */
   get referenceImage(): Uint8Array | undefined {
     return this.assets.find((a) => a.name === REFERENCE_IMAGE)?.data;
   }
 
   /**
-   * Sets (PNG bytes) or removes the reference image. Not an undo step (as on the
+   * Sets (PNG or JPEG bytes) or removes the reference image. Not an undo step (as on the
    * desktop), but the document is modified.
    */
   setReferenceImage(png: Uint8Array | undefined) {
@@ -523,7 +561,12 @@ export class EditorDocument {
   moveComponentTo(componentId: string, parentId: string, after?: string) {
     if (!this.snapshot.components.has(componentId) || parentId === componentId) return;
     // not into its own subtree
-    for (let p: string | undefined = parentId; p; p = this.parentOfComponent(p)) if (p === componentId) return;
+    // (bounded: a malformed file's parents may form a cycle)
+    const ancestors = new Set<string>();
+    for (let p: string | undefined = parentId; p && !ancestors.has(p); p = this.parentOfComponent(p)) {
+      if (p === componentId) return;
+      ancestors.add(p);
+    }
     this.detachComponent(componentId);
     const parent = this.componentRecord(parentId);
     const children = splitIds(parent.children);

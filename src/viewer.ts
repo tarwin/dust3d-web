@@ -5,6 +5,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { AnimationClipData, MeshBuffers, RgbaImage, RigData, TexturedMesh } from './engine/protocol.ts';
 
 function dataTexture(image: RgbaImage, colorSpace: THREE.ColorSpace): THREE.DataTexture {
@@ -102,7 +105,9 @@ export class Viewer {
   /** The rigged mesh stands on y = 0; this undoes that so it lines up with the plain mesh. */
   private content = new THREE.Group();
   private body: THREE.Mesh;
-  private edges: THREE.LineSegments;
+  /** Face edges, in screen pixels wide (GL lines are always one pixel). */
+  private edges: LineSegments2;
+  private edgeMaterial: LineMaterial;
   private grid: THREE.GridHelper;
   private frame = 0;
   private container: HTMLElement;
@@ -148,11 +153,10 @@ export class Viewer {
       polygonOffsetUnits: 1,
     });
     this.body = new THREE.Mesh(new THREE.BufferGeometry(), this.plainMaterial);
-    this.edges = new THREE.LineSegments(
-      new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x0b0d12, transparent: true, opacity: 0.45 }),
-    );
+    this.edgeMaterial = new LineMaterial({ color: 0x0b0d12, linewidth: 1.5, transparent: true, opacity: 0.6, worldUnits: false });
+    this.edges = new LineSegments2(new LineSegmentsGeometry(), this.edgeMaterial);
     this.content.add(this.body, this.edges);
+    this.model.add(this.overlay);
     this.model.add(this.content);
     this.scene.add(this.model);
 
@@ -190,8 +194,76 @@ export class Viewer {
     return result as ArrayBuffer;
   }
 
+  // ---------------------------------------------------------------------------------
+  // For editing in the 3D view (see editor/scene-edit.ts). "Local" is the core's space,
+  // (x - originX, originY - y, originZ - z): the model group's, since the content offset
+  // undoes the ground offset a rigged mesh carries.
+
+  /** Drawn in the mesh's space, on top of it. */
+  readonly overlay = new THREE.Group();
+
+  get element(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  /** Orbiting off while something in the scene is being dragged. */
+  set orbit(enabled: boolean) {
+    this.controls.enabled = enabled;
+  }
+
+  redraw() {
+    this.requestRender();
+  }
+
+  /** The mesh point under a client position, in local space. */
+  pickMesh(clientX: number, clientY: number): THREE.Vector3 | undefined {
+    const ray = this.rayAt(clientX, clientY);
+    const target = this.skinned ?? this.body;
+    const hit = ray.intersectObject(target, false)[0];
+    return hit ? this.model.worldToLocal(hit.point.clone()) : undefined;
+  }
+
+  /** A local point in client pixels (z > 1: behind the camera). */
+  project(local: THREE.Vector3): { x: number; y: number; z: number } {
+    const p = this.model.localToWorld(local.clone()).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height, z: p.z };
+  }
+
+  /** Client pixels per local unit at a local point (for screen-sized handles). */
+  pixelsPerUnit(local: THREE.Vector3): number {
+    const world = this.model.localToWorld(local.clone());
+    const distance = world.distanceTo(this.camera.position);
+    const height = this.renderer.domElement.getBoundingClientRect().height;
+    return height / (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+  }
+
+  /** Where a client position meets the plane through `local` facing the camera, in local space. */
+  onViewPlane(clientX: number, clientY: number, local: THREE.Vector3): THREE.Vector3 | undefined {
+    const ray = this.rayAt(clientX, clientY);
+    const through = this.model.localToWorld(local.clone());
+    const normal = this.camera.getWorldDirection(new THREE.Vector3());
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, through);
+    const hit = ray.ray.intersectPlane(plane, new THREE.Vector3());
+    return hit ? this.model.worldToLocal(hit) : undefined;
+  }
+
+  private rayAt(clientX: number, clientY: number): THREE.Raycaster {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    return ray;
+  }
+
   get triangleCount(): number {
     return (this.body.geometry.getAttribute('position')?.count ?? 0) / 3;
+  }
+
+  /** The rigged mesh showing (positions per triangle corner, in the rig's space), if any. */
+  get riggedMesh(): { positions: Float32Array; rig: RigData } | undefined {
+    const t = this.textured;
+    return t?.rig ? { positions: t.positions, rig: t.rig } : undefined;
   }
 
   /** The rig of the mesh showing, if it is rigged. */
@@ -202,6 +274,14 @@ export class Viewer {
   set wireframe(visible: boolean) {
     this.showWireframe = visible;
     this.updateVisibility();
+  }
+
+  /** Edge line width in CSS pixels. */
+  set wireframeWidth(px: number) {
+    this.edgeMaterial.linewidth = px;
+    // wider lines read darker; keep thin ones from vanishing
+    this.edgeMaterial.opacity = Math.min(0.85, 0.45 + px * 0.12);
+    this.requestRender();
   }
 
   /** Texture maps (when textured) or vertex colours. */
@@ -229,6 +309,8 @@ export class Viewer {
     this.content.position.y = 0;
     this.setGeometry(mesh);
     this.applyMaterial();
+    // the rigged mesh was standing in for the body: show the body again
+    this.updateVisibility();
     if (frame === 'once' || this.autoFrame) this.frameModel();
     this.requestRender();
   }
@@ -321,6 +403,8 @@ export class Viewer {
     if (this.skinned) this.skinned.visible = true;
     if (this.skeletonHelper) this.skeletonHelper.visible = this.showBones;
     this.edges.visible = this.showWireframe && !this.mixer;
+    // the skeleton handles are at rest: hidden while a clip moves the mesh away from them
+    this.overlay.visible = !this.mixer;
     this.requestRender();
   }
 
@@ -336,8 +420,8 @@ export class Viewer {
   private setGeometry(mesh: MeshBuffers) {
     this.body.geometry.dispose();
     this.body.geometry = geometryOf(mesh);
-    const lines = new THREE.BufferGeometry();
-    lines.setAttribute('position', new THREE.BufferAttribute(mesh.edges, 3));
+    const lines = new LineSegmentsGeometry();
+    if (mesh.edges.length) lines.setPositions(mesh.edges);
     this.edges.geometry.dispose();
     this.edges.geometry = lines;
   }
@@ -366,6 +450,7 @@ export class Viewer {
     const { clientWidth: w, clientHeight: h } = this.container;
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
+    this.edgeMaterial.resolution.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.requestRender();

@@ -41,7 +41,7 @@ target_include_directories(dust3d_core PUBLIC
 target_compile_definitions(dust3d_core PUBLIC _USE_MATH_DEFINES $<$<CONFIG:Release>:NDEBUG>)
 target_compile_options(dust3d_core PUBLIC ${COMMON_FLAGS} -Wno-deprecated-declarations)
 
-option(DUST3D_LOG "Keep the core's debug logging (std::cout)" OFF)
+option(DUST3D_LOG "Keep the core's debug logging (std::cout, std::cerr)" OFF)
 if(NOT DUST3D_LOG)
   target_compile_options(dust3d_core PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/quiet_debug.h>")
@@ -105,6 +105,10 @@ target_link_options(dust3d-engine PRIVATE ${ENGINE_LINK_OPTIONS}
 
 # Node build of the same engine, for the headless model tests (tools/test-models.mjs).
 add_executable(dust3d-engine-node src/engine.cc)
+if(DUST3D_LOG)
+  target_compile_definitions(dust3d-engine PRIVATE DUST3D_LOG)
+  target_compile_definitions(dust3d-engine-node PRIVATE DUST3D_LOG)
+endif()
 target_include_directories(dust3d-engine-node PRIVATE src)
 target_link_libraries(dust3d-engine-node PRIVATE dust3d_texture)
 set_target_properties(dust3d-engine-node PROPERTIES SUFFIX ".mjs"

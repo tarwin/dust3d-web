@@ -12,7 +12,8 @@ const sources = Object.values(
 export interface RigTemplate {
   type: string;
   description: string;
-  bones: { name: string; parent: string }[];
+  /** in tree order; head and tail in the template's own space (y up, about 2 tall) */
+  bones: { name: string; parent: string; head: [number, number, number]; tail: [number, number, number] }[];
 }
 
 const attribute = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1] ?? '';
@@ -23,9 +24,13 @@ export const rigTemplates: Map<string, RigTemplate> = new Map(
     .map((xml) => {
       const type = attribute(/<rig\b[^>]*>/.exec(xml)?.[0] ?? '', 'type');
       const description = /<description>([^<]*)<\/description>/.exec(xml)?.[1]?.trim() ?? '';
-      const bones = [...xml.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<bone\b[^>]*>/g)].map((m) => ({
+      const point = (tag: string | undefined): [number, number, number] =>
+        tag ? [Number(attribute(tag, 'x')), Number(attribute(tag, 'y')), Number(attribute(tag, 'z'))] : [0, 0, 0];
+      const bones = [...xml.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<bone\b[^>]*>([\s\S]*?)<\/bone>/g)].map((m) => ({
         name: attribute(m[0], 'name'),
         parent: attribute(m[0], 'parent'),
+        head: point(/<position\b[^>]*>/.exec(m[1])?.[0]),
+        tail: point(/<endPosition\b[^>]*>/.exec(m[1])?.[0]),
       }));
       return { type, description, bones };
     })

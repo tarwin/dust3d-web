@@ -1,51 +1,19 @@
-// The component tree (the desktop's parts panel): groups and parts in tree order, with
-// colour, visibility and lock; group, ungroup and reorder; combine modes; and, for the
-// part being edited, its flags, role, cut face and deform.
+// The component tree (the desktop's parts panel): groups and parts with their thumbnails,
+// colour, visibility and lock; group, ungroup and reorder. As a list (the whole tree) or,
+// as on the desktop, a grid of one group's contents (double-click a group to open it).
 
 import type { EditorDocument } from '../document/document.ts';
-import { formatNumber, isTrue, splitIds } from '../document/snapshot.ts';
+import { isTrue, splitIds } from '../document/snapshot.ts';
+import { COMBINE_MODES, cutFacePoints, type OptionsTarget, PartOptions, ROLES } from './part-options.ts';
+import { drawCutFace, type Thumbnails } from './thumbnails.ts';
 
 export interface PartsPanelHost {
   selectedPartIds(): string[];
+  setStatus(text: string, error?: boolean): void;
   /** Select these parts' nodes (added to the selection when additive). */
   selectParts(partIds: string[], additive: boolean): void;
 }
 
-const FLAGS: { key: string; label: string; title: string }[] = [
-  { key: 'xMirrored', label: 'Mirror X', title: 'Mirror across the front origin (M)' },
-  { key: 'subdived', label: 'Subdivide', title: 'Smooth the part by subdivision (B)' },
-  { key: 'rounded', label: 'Round ends', title: 'Round the end caps (U)' },
-  { key: 'chamfered', label: 'Chamfer', title: 'Bevel the cross-section edges (C)' },
-  { key: 'disabled', label: 'Disabled', title: 'Keep the part out of the mesh (J)' },
-];
-
-// dust3d/base/part_target.h, in the desktop's order (component_property_widget.cc)
-const ROLES: [string, string][] = [
-  ['Model', 'Model'],
-  ['CutFace', 'Cut face'],
-  ['StitchingLine', 'Stitching line'],
-  ['StitchingLoop', 'Stitching loop'],
-  ['ImportedModel', 'Imported model'],
-  ['Paint', 'Paint'],
-  ['Hair', 'Hair'],
-];
-
-// dust3d/base/combine_mode.h
-const COMBINE_MODES: [string, string, string][] = [
-  ['Normal', 'Normal', ''],
-  ['Inversion', 'Inversion (subtract)', '−'],
-  ['Uncombined', 'Uncombined', '⊘'],
-];
-
-// CutFaceToPoints (dust3d/base/cut_face.cc)
-const CUT_FACES: Record<string, [number, number][]> = {
-  Quad: [[-1, -1], [1, -1], [1, 1], [-1, 1]],
-  Pentagon: [[-0.6498, -0.8944], [0.6498, -0.8944], [1.05146, 0.34164], [0, 1.10557], [-1.05146, 0.34164]],
-  Hexagon: [[-0.577, -1], [0.577, -1], [1.1547, 0], [0.577, 1], [-0.577, 1], [-1.1547, 0]],
-  Triangle: [[-1.1527, -0.6655], [1.1527, -0.6655], [0, 1.33447]],
-};
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const EYE = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
 const EYE_OFF = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1 8s2.6-5 7-5 7 5 7 5-2.6 5-7 5-7-5-7-5z" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".45"/><path d="M2 14L14 2" stroke="currentColor" stroke-width="1.4"/></svg>';
 const LOCK = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M5 7V5a3 3 0 016 0v2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
@@ -72,13 +40,18 @@ export class PartsPanel {
   private host: PartsPanelHost;
   /** The group whose row was clicked last (its parts are selected). */
   private activeGroup?: string;
-  /** A slider is being dragged: re-rendering would replace it under the pointer. */
-  private holding = false;
-  private renderPending = false;
+  private options: PartOptions;
+  private thumbnails: Thumbnails;
+  private view: 'list' | 'grid' = localStorage.getItem('dust3d.partsView') === 'grid' ? 'grid' : 'list';
+  /** The group the grid shows ('' for the top level). */
+  private listing = '';
+  private lastSelection = '';
 
-  constructor(container: HTMLElement, doc: EditorDocument, host: PartsPanelHost) {
+  constructor(container: HTMLElement, optionsContainer: HTMLElement, doc: EditorDocument, host: PartsPanelHost, thumbnails: Thumbnails) {
     this.doc = doc;
     this.host = host;
+    this.thumbnails = thumbnails;
+    this.options = new PartOptions(optionsContainer, doc, host);
     this.list.setAttribute('aria-label', 'Parts');
     this.list.setAttribute('role', 'tree');
     container.append(this.toolbar, this.list);
@@ -86,7 +59,9 @@ export class PartsPanel {
 
   setDocument(doc: EditorDocument) {
     this.doc = doc;
+    this.options.setDocument(doc);
     this.activeGroup = undefined;
+    this.listing = '';
     this.render();
   }
 
@@ -109,9 +84,11 @@ export class PartsPanel {
   private partsUnder(componentId: string): string[] {
     const doc = this.doc;
     const out: string[] = [];
+    const seen = new Set<string>(); // a malformed file's children may form a cycle
     const walk = (id: string) => {
       const component = doc.snapshot.components.get(id);
-      if (!component) return;
+      if (!component || seen.has(id)) return;
+      seen.add(id);
       if (component.linkDataType === 'partId' && component.linkData) out.push(component.linkData);
       for (const child of splitIds(component.children)) walk(child);
     };
@@ -119,25 +96,34 @@ export class PartsPanel {
     return out;
   }
 
+  /** Redraws the thumbnails in place (new ones arrived). */
+  refreshThumbnails() {
+    for (const canvas of this.list.querySelectorAll<HTMLCanvasElement>('canvas.thumb')) this.drawThumb(canvas);
+  }
+
   render() {
-    if (this.holding) {
-      this.renderPending = true;
-      return;
-    }
-    this.renderPending = false;
     const doc = this.doc;
     const selected = new Set(this.host.selectedPartIds());
     const targets = this.targets();
     this.renderToolbar(targets);
-
-    const rows: HTMLElement[] = [];
-    // numbered in document (creation) order, so a label stays put when the tree changes
+    this.list.classList.toggle('grid', this.view === 'grid');
     let partNumber = 0;
     const partNumbers = new Map([...doc.snapshot.parts.keys()].map((id) => [id, ++partNumber]));
+    if (this.view === 'grid') this.renderGrid(selected, partNumbers);
+    else this.renderList(selected, partNumbers);
+    this.list.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+    this.options.render(this.optionsTarget(targets, selected, partNumbers));
+  }
+
+  private renderList(selected: Set<string>, partNumbers: Map<string, number>) {
+    const doc = this.doc;
+    const rows: HTMLElement[] = [];
+    const seen = new Set<string>(); // a malformed file's children may form a cycle
     const walk = (ids: string[], depth: number) => {
       for (const id of ids) {
         const component = doc.snapshot.components.get(id);
-        if (!component) continue;
+        if (!component || seen.has(id)) continue;
+        seen.add(id);
         if (doc.isGroup(id)) {
           rows.push(this.groupRow(id, depth));
           if (isTrue(component.expanded ?? 'true')) walk(doc.childrenOf(id), depth + 1);
@@ -154,9 +140,140 @@ export class PartsPanel {
     const listed = new Set(doc.snapshot.components.size ? [...doc.snapshot.components.values()].map((c) => c.linkData) : []);
     for (const partId of doc.snapshot.parts.keys())
       if (!listed.has(partId)) rows.push(this.partRow(partId, undefined, 0, selected, partNumbers.get(partId) ?? 0));
-    if (!rows.length) rows.push(el('li', { className: 'parts-empty', textContent: 'No parts yet. Press A and click in the canvas to start one.' }));
+    if (!rows.length) rows.push(el('li', { className: 'parts-empty', textContent: EMPTY }));
     this.list.replaceChildren(...rows);
-    this.list.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** The desktop's grid: the listed group's contents as tiles. */
+  private renderGrid(selected: Set<string>, partNumbers: Map<string, number>) {
+    const doc = this.doc;
+    if (this.listing && !doc.snapshot.components.has(this.listing)) this.listing = '';
+    // A part picked elsewhere (the canvas) opens its group, as on the desktop.
+    const selectionKey = [...selected].sort().join();
+    if (selectionKey !== this.lastSelection && selected.size === 1 && !this.activeGroup) {
+      const componentId = doc.componentOfPart([...selected][0]);
+      const parent = componentId ? doc.parentOfComponent(componentId) : undefined;
+      if (parent !== undefined) this.listing = parent;
+    }
+    this.lastSelection = selectionKey;
+
+    const items: HTMLElement[] = [];
+    if (this.listing) {
+      // where the grid is: the groups above, each a way back up
+      const trail: string[] = [];
+      for (let id: string | undefined = this.listing; id; id = doc.parentOfComponent(id)) {
+        if (trail.includes(id)) break; // a cycle in a malformed file
+        trail.unshift(id);
+      }
+      const crumbs = el('li', { className: 'grid-trail' });
+      const crumb = (label: string, id: string) => {
+        const b = el('button', { type: 'button', className: 'crumb', textContent: label, title: id ? 'Open this group' : 'The top level' });
+        b.onclick = () => {
+          this.listing = id;
+          this.render();
+        };
+        return b;
+      };
+      crumbs.append(crumb('All', ''));
+      for (const id of trail) crumbs.append(' › ', crumb(doc.snapshot.components.get(id)?.name || 'Group', id));
+      items.push(crumbs);
+    }
+    for (const id of doc.childrenOf(this.listing)) {
+      const component = doc.snapshot.components.get(id);
+      if (!component) continue;
+      if (doc.isGroup(id)) items.push(this.groupTile(id));
+      else if (doc.part(component.linkData)) items.push(this.partTile(component.linkData, id, selected, partNumbers.get(component.linkData) ?? 0));
+    }
+    if (!this.listing) {
+      const listed = new Set([...doc.snapshot.components.values()].map((c) => c.linkData));
+      for (const partId of doc.snapshot.parts.keys())
+        if (!listed.has(partId)) items.push(this.partTile(partId, undefined, selected, partNumbers.get(partId) ?? 0));
+    }
+    if (!items.length) items.push(el('li', { className: 'parts-empty', textContent: EMPTY }));
+    this.list.replaceChildren(...items);
+  }
+
+  private groupTile(groupId: string): HTMLElement {
+    const group = this.doc.snapshot.components.get(groupId)!;
+    const li = el('li', { className: `part-tile group-tile${this.activeGroup === groupId ? ' selected' : ''}`, title: 'Double-click to open' });
+    li.onclick = (e) => {
+      this.activeGroup = groupId;
+      this.host.selectParts(this.partsUnder(groupId), e.shiftKey || e.metaKey || e.ctrlKey);
+    };
+    li.ondblclick = () => {
+      this.listing = groupId;
+      this.render();
+    };
+    li.append(this.thumb(groupId, undefined, 64), el('span', { className: 'tile-name', textContent: group.name || 'Group' }), el('span', { className: 'tile-badge', textContent: String(this.partsUnder(groupId).length), title: 'Parts in the group' }));
+    return li;
+  }
+
+  private partTile(partId: string, componentId: string | undefined, selected: Set<string>, number: number): HTMLElement {
+    const doc = this.doc;
+    const part = doc.part(partId)!;
+    const component = componentId ? doc.snapshot.components.get(componentId) : undefined;
+    const li = el('li', { className: 'part-tile' });
+    li.classList.toggle('selected', selected.has(partId) && !this.activeGroup);
+    li.classList.toggle('hidden-part', part.visible === 'false');
+    li.classList.toggle('disabled-part', isTrue(part.disabled));
+    const role = part.target && part.target !== 'Model' ? (ROLES.find(([k]) => k === part.target)?.[1] ?? part.target) : '';
+    li.title = [part.name || component?.name || `Part ${number}`, role, isTrue(part.xMirrored) ? 'mirrored' : '', part.visible === 'false' ? 'hidden' : '', isTrue(part.locked) ? 'locked' : ''].filter(Boolean).join(' · ');
+    li.onclick = (e) => {
+      this.activeGroup = undefined;
+      this.host.selectParts([partId], e.shiftKey || e.metaKey || e.ctrlKey);
+    };
+    const badges = el('span', { className: 'tile-flags' });
+    if (part.visible === 'false') badges.insertAdjacentHTML('beforeend', EYE_OFF);
+    if (isTrue(part.locked)) badges.insertAdjacentHTML('beforeend', LOCK);
+    li.append(this.thumb(componentId, partId, 64), el('span', { className: 'tile-name', textContent: part.name || component?.name || `Part ${number}` }), badges);
+    if (role) li.append(el('span', { className: 'tile-role', textContent: role }));
+    return li;
+  }
+
+  /** A thumbnail canvas (drawn now, and again by refreshThumbnails). */
+  private thumb(componentId: string | undefined, partId: string | undefined, size: number): HTMLCanvasElement {
+    const canvas = el('canvas', { className: 'thumb' });
+    const scale = Math.min(devicePixelRatio, 2);
+    canvas.width = canvas.height = Math.round(size * scale);
+    canvas.style.width = canvas.style.height = `${size}px`;
+    if (componentId) canvas.dataset.component = componentId;
+    if (partId) canvas.dataset.part = partId;
+    this.drawThumb(canvas);
+    return canvas;
+  }
+
+  private drawThumb(canvas: HTMLCanvasElement) {
+    const { component, part } = canvas.dataset;
+    const attrs = part ? this.doc.part(part) : undefined;
+    let drawn = false;
+    if (attrs?.target === 'CutFace') {
+      drawCutFace(canvas, cutFacePoints(this.doc, part!));
+      drawn = true;
+    } else if (component) drawn = this.thumbnails.draw(component, canvas);
+    else canvas.getContext('2d')!.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.classList.toggle('empty', !drawn);
+  }
+
+  private setView(view: 'list' | 'grid') {
+    this.view = view;
+    localStorage.setItem('dust3d.partsView', view);
+    for (const b of this.viewSwitch.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    this.render();
+  }
+
+  /** The active group, or the one selected part. */
+  private optionsTarget(targets: string[], selected: Set<string>, numbers: Map<string, number>): OptionsTarget | undefined {
+    const doc = this.doc;
+    if (this.activeGroup && targets[0] === this.activeGroup) {
+      return { componentId: this.activeGroup, label: doc.snapshot.components.get(this.activeGroup)?.name || 'Group' };
+    }
+    if (selected.size !== 1) return undefined;
+    const partId = [...selected][0];
+    const part = doc.part(partId);
+    if (!part) return undefined;
+    const componentId = doc.componentOfPart(partId);
+    const component = componentId ? doc.snapshot.components.get(componentId) : undefined;
+    return { partId, componentId, label: part.name || component?.name || `Part ${numbers.get(partId) ?? ''}` };
   }
 
   private renderToolbar(targets: string[]) {
@@ -184,6 +301,24 @@ export class PartsPanel {
       button('→', 'Into the group above', !!previous && doc.isGroup(previous), () => doc.moveComponentTo(single!, previous!)),
       button('←', 'Out of its group', !!parentId, () => doc.moveComponentTo(single!, doc.parentOfComponent(parentId!) ?? '', parentId)),
     );
+  }
+
+  /** List / grid switch, for the panel's heading. */
+  readonly viewSwitch: HTMLElement = this.viewToggle();
+
+  private viewToggle(): HTMLElement {
+    const box = el('span', { className: 'view-toggle segmented' });
+    for (const [view, label, title] of [
+      ['list', '☰', 'The whole tree as a list'],
+      ['grid', '▦', 'Thumbnails of one group at a time, as on the desktop (double-click a group to open it)'],
+    ] as const) {
+      const b = el('button', { type: 'button', textContent: label, title });
+      b.setAttribute('aria-pressed', String(this.view === view));
+      b.dataset.view = view;
+      b.onclick = () => this.setView(view);
+      box.append(b);
+    }
+    return box;
   }
 
   private groupRow(groupId: string, depth: number): HTMLElement {
@@ -226,9 +361,8 @@ export class PartsPanel {
       input.focus();
       input.select();
     };
-    head.append(caret, name, el('span', { className: 'part-meta', textContent: `${this.partsUnder(groupId).length} parts` }), combineBadge(group.combineMode));
+    head.append(caret, this.thumb(groupId, undefined, 24), name, el('span', { className: 'part-meta', textContent: `${this.partsUnder(groupId).length} parts` }), combineBadge(group.combineMode));
     li.append(head);
-    if (active) li.append(this.details(groupId, undefined));
     return li;
   }
 
@@ -271,6 +405,7 @@ export class PartsPanel {
     );
     lock.classList.toggle('on', locked);
     head.append(
+      this.thumb(componentId, partId, 24),
       swatch,
       el('span', { className: 'part-name', textContent: part.name || component?.name || `Part ${number}` }),
       el('span', { className: 'part-meta', textContent: `${count}${isTrue(part.xMirrored) ? ' · mirrored' : ''}${target}` }),
@@ -279,193 +414,17 @@ export class PartsPanel {
       lock,
     );
     li.append(head);
-    if (isSelected) li.append(this.details(componentId, partId, selected.size === 1));
     return li;
   }
 
-  /** Options of the active group or a selected part (shape options when it is the only one). */
-  private details(componentId: string | undefined, partId: string | undefined, shape = false): HTMLElement {
-    const doc = this.doc;
-    const box = el('div', { className: 'part-details' });
-    if (partId) {
-      const part = doc.part(partId)!;
-      const flags = el('div', { className: 'part-flags' });
-      for (const flag of FLAGS) {
-        const on = isTrue(part[flag.key]);
-        const b = el('button', { type: 'button', className: `flag${on ? ' on' : ''}`, textContent: flag.label, title: flag.title });
-        b.setAttribute('aria-pressed', String(on));
-        b.onclick = () => doc.edit(() => doc.setPartAttributes([partId], { [flag.key]: on ? 'false' : 'true' }));
-        flags.append(b);
-      }
-      box.append(flags);
-    }
-    if (componentId) {
-      const component = doc.snapshot.components.get(componentId);
-      const mode = el('select', { title: 'How this joins the rest of the model' });
-      mode.append(...COMBINE_MODES.map(([value, label]) => new Option(label, value)));
-      mode.value = component?.combineMode || 'Normal';
-      mode.onchange = () => doc.edit(() => doc.setComponentAttributes([componentId], { combineMode: mode.value }));
-      box.append(field('Combine', mode));
-    }
-    if (partId && shape) this.shapeFields(partId, box);
-    return box;
-  }
 
-  /** Role, cut face, rotation and deform (the desktop's part options). */
-  private shapeFields(partId: string, box: HTMLElement) {
-    const doc = this.doc;
-    const part = doc.part(partId)!;
-    const target = part.target || 'Model';
-
-    const role = el('select');
-    role.append(...ROLES.map(([value, label]) => new Option(label, value)));
-    role.value = target;
-    role.onchange = () => doc.edit(() => doc.setPartAttributes([partId], { target: role.value === 'Model' ? undefined : role.value }));
-    box.append(field('Role', role));
-    if (target === 'CutFace') {
-      box.append(el('p', { className: 'rig-hint', textContent: 'Its front profile is a cross-section other parts can use as their cut face.' }));
-      return;
-    }
-    if (target !== 'Model' && target !== 'StitchingLine' && target !== 'StitchingLoop') return;
-
-    // Cut face: a preset, or a cut-face part (by id)
-    const cutFace = part.cutFace || 'Quad';
-    const face = el('select');
-    face.append(...Object.keys(CUT_FACES).map((name) => new Option(name, name)));
-    let number = 0;
-    for (const [id, p] of doc.snapshot.parts) {
-      number++;
-      if (p.target === 'CutFace') face.append(new Option(p.name || `Part ${number} (custom)`, id));
-    }
-    if (![...face.options].some((o) => o.value === cutFace)) face.append(new Option('(missing part)', cutFace));
-    face.value = cutFace;
-    face.onchange = () => doc.edit(() => doc.setPartAttributes([partId], { cutFace: face.value === 'Quad' ? undefined : face.value }));
-    const preview = cutFacePreview(this.cutFacePoints(cutFace), Number(part.cutRotation ?? 0));
-    box.append(field('Cut face', face, preview));
-
-    box.append(
-      this.slider(partId, 'Rotation', 'cutRotation', -1, 1, 0.01, 0),
-      this.slider(partId, 'Thickness', 'deformThickness', 0, 2, 0.01, 1),
-      this.slider(partId, 'Width', 'deformWidth', 0, 2, 0.01, 1),
-    );
-    const unified = el('input', { type: 'checkbox', checked: isTrue(part.deformUnified) });
-    unified.onchange = () => doc.edit(() => doc.setPartAttributes([partId], { deformUnified: unified.checked ? 'true' : undefined }));
-    box.append(el('label', { className: 'check-row', title: 'A deformed width or thickness uses the part’s largest radius at every node' }, unified, 'Unified deform'));
-  }
-
-  private release() {
-    if (!this.holding) return;
-    this.holding = false;
-    if (this.renderPending) this.render();
-  }
-
-  /**
-   * The cross-section of a cut face: a preset's points, or a cut-face part's front profile
-   * (MeshGenerator::cutFaceStringToCutTemplate and cutFacePointsFromNodes: a ring is its
-   * nodes; an open chain, from the end towards the lower left, is outlined by the radii).
-   */
-  private cutFacePoints(cutFace: string): [number, number][] {
-    if (CUT_FACES[cutFace]) return CUT_FACES[cutFace];
-    const doc = this.doc;
-    const nodes = new Map(
-      [...doc.snapshot.nodes.entries()]
-        .filter(([, n]) => n.partId === cutFace)
-        .map(([id, n]) => [id, { x: Number(n.x), y: -Number(n.y), r: Number(n.radius) }]),
-    );
-    if (nodes.size < 2) return CUT_FACES.Quad;
-    const neighbours = (id: string) =>
-      doc.edgesOf(id).map((e) => doc.neighborOf(e, id)!).filter((n) => nodes.has(n));
-    const ends = [...nodes.keys()].filter((id) => neighbours(id).length === 1);
-    const ring = ends.length === 0;
-    // the end (or, for a ring, the node) nearest the direction (-1, -1) from the centre
-    const candidates = ring ? [...nodes.keys()] : ends;
-    const cx = candidates.reduce((s, id) => s + nodes.get(id)!.x, 0) / candidates.length;
-    const cy = candidates.reduce((s, id) => s + nodes.get(id)!.y, 0) / candidates.length;
-    const angle = (id: string) => {
-      const n = nodes.get(id)!;
-      const dx = n.x - cx, dy = n.y - cy, len = Math.hypot(dx, dy) || 1;
-      return Math.acos(Math.max(-1, Math.min(1, (-dx - dy) / (Math.SQRT2 * len))));
-    };
-    const start = candidates.reduce((a, b) => (angle(b) < angle(a) ? b : a));
-    const order: string[] = [];
-    for (let at: string | undefined = start; at && !order.includes(at); ) {
-      order.push(at);
-      at = neighbours(at).find((n) => !order.includes(n));
-    }
-    const chain = order.map((id) => nodes.get(id)!);
-    let points: [number, number][];
-    if (ring) {
-      if (chain.length < 3) return CUT_FACES.Quad;
-      points = chain.map((n) => [n.x, n.y]);
-    } else {
-      const unit = (x: number, y: number): [number, number] => {
-        const l = Math.hypot(x, y) || 1;
-        return [x / l, y / l];
-      };
-      const edges = chain.slice(1).map((n, i) => unit(n.x - chain[i].x, n.y - chain[i].y));
-      const directions = chain.map((_, i) =>
-        i === 0 ? edges[0] : i === chain.length - 1 ? edges[edges.length - 1] : unit(edges[i - 1][0] + edges[i][0], edges[i - 1][1] + edges[i][1]),
-      );
-      // u = direction × z
-      const up = chain.map((n, i): [number, number] => [n.x + directions[i][1] * n.r, n.y - directions[i][0] * n.r]);
-      const down = chain.map((n, i): [number, number] => [n.x - directions[i][1] * n.r, n.y + directions[i][0] * n.r]);
-      points = [...up, ...down.reverse()];
-    }
-    // normalizeCutFacePoints: centred, fitted to the unit circle
-    const mx = points.reduce((s, p) => s + p[0], 0) / points.length;
-    const my = points.reduce((s, p) => s + p[1], 0) / points.length;
-    const r = Math.max(...points.map((p) => Math.hypot(p[0] - mx, p[1] - my))) || 1;
-    return points.map(([x, y]) => [(x - mx) / r, (y - my) / r]);
-  }
-
-  private slider(partId: string, label: string, key: string, min: number, max: number, step: number, fallback: number): HTMLElement {
-    const doc = this.doc;
-    const value = Number(doc.part(partId)![key] ?? fallback);
-    const input = el('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
-    const readout = el('output', { textContent: value.toFixed(2) });
-    const apply = () => {
-      readout.textContent = Number(input.value).toFixed(2);
-      // live while dragging, one undo step per drag
-      doc.beginGesture();
-      doc.edit(() => doc.setPartAttributes([partId], { [key]: Number(input.value) === fallback ? undefined : formatNumber(Number(input.value)) }));
-    };
-    input.oninput = apply;
-    input.onpointerdown = () => (this.holding = true);
-    input.onchange = () => {
-      doc.endGesture();
-      this.release();
-    };
-    input.onpointerup = () => this.release();
-    input.ondblclick = () => {
-      input.value = String(fallback);
-      apply();
-      doc.endGesture();
-    };
-    return el('label', { className: 'anim-param', title: `${label} (double-click to reset)` }, el('span', { textContent: label }), input, readout);
-  }
 }
 
-function field(label: string, ...controls: Node[]): HTMLElement {
-  return el('div', { className: 'rig-row' }, el('label', { textContent: label }), ...controls);
-}
+const EMPTY = 'No parts yet. Press A and click in the canvas to start one.';
 
 function combineBadge(mode: string | undefined): HTMLElement {
   const entry = COMBINE_MODES.find(([value]) => value === mode);
   return el('span', { className: 'combine-badge', textContent: entry?.[2] ?? '', title: entry && entry[2] ? entry[1] : '' });
-}
-
-function cutFacePreview(points: [number, number][], rotation: number): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '-1.5 -1.5 3 3');
-  svg.setAttribute('width', '28');
-  svg.setAttribute('height', '28');
-  svg.setAttribute('class', 'cut-face-preview');
-  const polygon = document.createElementNS(SVG_NS, 'polygon');
-  // y up in the cut face; the rotation slider spans ±180°
-  polygon.setAttribute('points', points.map(([x, y]) => `${x},${-y}`).join(' '));
-  polygon.setAttribute('transform', `rotate(${-rotation * 180})`);
-  svg.append(polygon);
-  return svg;
 }
 
 function iconButton(svg: string, title: string, onClick: () => void): HTMLButtonElement {

@@ -8,7 +8,7 @@
 // pthread after a mesh, on request; the engine skips it if a newer mesh exists.
 
 import { engineAssets } from '../document/assets.ts';
-import type { AnimationClipData, FromEngine, RgbaImage, RigData, TexturedMesh, ToEngine } from './protocol.ts';
+import type { AnimationClipData, ComponentPreviews, FromEngine, RgbaImage, RigData, TexturedMesh, ToEngine } from './protocol.ts';
 
 // The rig templates the desktop app ships, straight from the submodule.
 const rigTemplates = Object.values(
@@ -19,6 +19,7 @@ declare const self: DedicatedWorkerGlobalScope;
 
 interface EngineModule {
   HEAPF32: Float32Array;
+  HEAPU32: Uint32Array;
   HEAPU8: Uint8Array;
   onGenerated?: (id: number, ptr: number) => void;
   onTextured?: (id: number, ptr: number) => void;
@@ -61,6 +62,11 @@ interface EngineModule {
   _d3_result_edge_float_count(r: number): number;
   _d3_result_edges(r: number): number;
   _d3_result_log(r: number): number;
+  _d3_result_preview_json(r: number): number;
+  _d3_result_preview_float_count(r: number): number;
+  _d3_result_preview_floats(r: number): number;
+  _d3_result_preview_index_count(r: number): number;
+  _d3_result_preview_indices(r: number): number;
   _d3_result_free(r: number): void;
 }
 
@@ -222,10 +228,21 @@ async function loadAssets(assets: { name: string; data: Uint8Array }[]) {
   });
 }
 
+function previewsOf(r: number): ComponentPreviews {
+  const e = engine!;
+  const start = e._d3_result_preview_indices(r) >>> 2;
+  return {
+    components: JSON.parse(e.UTF8ToString(e._d3_result_preview_json(r)) || '[]'),
+    floats: copyFloats(e._d3_result_preview_floats(r), e._d3_result_preview_float_count(r)),
+    indices: e.HEAPU32.slice(start, start + e._d3_result_preview_index_count(r)),
+  };
+}
+
 function onGenerated(id: number, r: number) {
   const e = engine!;
   try {
     const mesh = meshOf(r);
+    const previews = previewsOf(r);
     post(
       {
         type: 'result',
@@ -234,8 +251,9 @@ function onGenerated(id: number, r: number) {
         ms: e._d3_result_ms(r),
         log: e.UTF8ToString(e._d3_result_log(r)),
         mesh,
+        previews,
       },
-      [mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.edges.buffer],
+      [mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.edges.buffer, previews.floats.buffer, previews.indices.buffer],
     );
   } finally {
     e._d3_result_free(r);

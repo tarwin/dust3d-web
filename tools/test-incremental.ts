@@ -83,6 +83,22 @@ const edits: [string, (doc: EditorDocument) => void][] = [
     const partId = pick([...doc.snapshot.parts.keys()]);
     doc.edit(() => doc.setPartAttributes([partId], { deformThickness: '1.4', deformWidth: '0.6' }));
   }],
+  ['hard, no rings', (doc) => {
+    const partId = pick([...doc.snapshot.parts.keys()]);
+    doc.edit(() => doc.setPartAttributes([partId], { hard: 'true', interpolated: 'false', metallic: '0.7', roughness: '0.3' }));
+  }],
+  ['smooth cutoff', (doc) => {
+    const id = pick(doc.childrenOf(''));
+    if (id) doc.edit(() => doc.setComponentAttributes([id], { smoothCutoffDegrees: '45' }));
+  }],
+  ['skin wrap', (doc) => {
+    const group = [...doc.snapshot.components.keys()].find((id) => doc.isGroup(id));
+    if (group) doc.edit(() => doc.setComponentAttributes([group], { wrap: 'Skin', wrapFaces: '600' }));
+  }],
+  ['unwrap', (doc) => {
+    const group = [...doc.snapshot.components.keys()].find((id) => doc.isGroup(id));
+    if (group) doc.edit(() => doc.setComponentAttributes([group], { wrap: undefined, wrapFaces: undefined }));
+  }],
   ['ungroup', (doc) => {
     const group = [...doc.snapshot.components.keys()].find((id) => doc.isGroup(id));
     if (group) doc.edit(() => doc.ungroupComponent(group));
