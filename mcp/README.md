@@ -61,9 +61,11 @@ agent ⇄ stdio ⇄ dust3d-web-mcp ⇄ WebSocket on 127.0.0.1:41783 ⇄ Dust3D W
 
 The server listens on the first free port from 41783 to 41790. The tab, with its agent
 link on, finds every server on those ports, so several agent sessions can share one tab.
-The server accepts connections only from Dust3D Web pages (https://dust3d.tarwin.art,
-https://dust3d-web.netlify.app, and `localhost` for development). Files are read and
-written by the server in its working directory, never by the page.
+The server accepts connections only from Dust3D Web pages: https://dust3d.tarwin.art,
+https://dust3d-web.netlify.app, the URL in `DUST3D_WEB_URL` (set it to your dev server,
+e.g. `http://localhost:5173`) and any in `DUST3D_WEB_ORIGINS`. Files are read and written
+by the server, never by the page. The images, models and base specs a spec names must be
+inside the working folder or the spec's own folder.
 
 The engine, the spec compiler and every check run in the browser tab. The server only
 relays calls and handles files, so it is small and has no native dependencies.

@@ -9,8 +9,8 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -51,7 +51,9 @@ function originAllowed(origin: string | undefined): boolean {
   } catch {
     return false;
   }
-  if ((url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]') && (url.protocol === 'http:' || url.protocol === 'https:')) return true;
+  // Only the app's own origins: not every localhost page (another dev server could
+  // otherwise take the calls and the files they carry). A local copy is allowed by
+  // pointing DUST3D_WEB_URL (or DUST3D_WEB_ORIGINS) at it.
   const allowed = new Set(['https://dust3d.tarwin.art', 'https://dust3d-web.netlify.app', new URL(WEB_URL).origin]);
   for (const extra of (process.env.DUST3D_WEB_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean)) allowed.add(extra.replace(/\/+$/, ''));
   return allowed.has(url.origin);
@@ -226,12 +228,14 @@ async function readJson(path: string): Promise<JsonObject> {
  * the image/import files it names read from disk (keyed by absolute path).
  */
 async function prepareSpec(spec: JsonObject, from: string): Promise<{ spec: JsonObject; files: Record<string, string> }> {
+  const roots = [...new Set([cwd(), from])];
   // resolveExtends is synchronous: preload every base it will ask for
   const cache = new Map<string, JsonObject>();
   const preload = async (data: JsonObject, at: string) => {
     if (!('extends' in data)) return;
     const path = abs(String(data.extends), at);
     if (cache.has(path)) return;
+    await checkedPath('extends', path, at, roots);
     cache.set(path, await readJson(path));
     await preload(cache.get(path)!, dirname(path));
   };
@@ -245,26 +249,48 @@ async function prepareSpec(spec: JsonObject, from: string): Promise<{ spec: Json
     from,
     (path, baseLocation) => (path.startsWith('asset:') ? path : abs(path, baseLocation)),
   );
-  return { spec: resolved, files: await collectFiles(resolved.parts ?? [], from) };
+  return { spec: resolved, files: await collectFiles(resolved.parts ?? [], from, roots) };
 }
 
 /** Reads the image/import files under `value` (rewriting their paths to absolute ones). */
-async function collectFiles(value: Json, from: string): Promise<Record<string, string>> {
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const FILE_TYPES: Record<string, string[]> = { image: ['.png', '.jpg', '.jpeg'], import: ['.glb'], extends: ['.json'] };
+
+/**
+ * A file a spec names, checked before it is read: the right type, and inside the
+ * working folder or the spec's own folder (a spec from elsewhere must not be able to
+ * send, say, ~/.ssh keys to the page).
+ */
+async function checkedPath(kind: string, path: string, from: string, roots: string[]): Promise<string> {
+  const full = abs(path, from);
+  const ext = extname(full).toLowerCase();
+  if (!FILE_TYPES[kind].includes(ext)) throw new Error(`${kind} must be a ${FILE_TYPES[kind].join(' or ')} file: ${full}`);
+  let real: string;
+  try {
+    real = await realpath(full);
+  } catch {
+    throw new Error(`${kind} file not found: ${full}`);
+  }
+  const inside = (await Promise.all(roots.map((r) => realpath(r).catch(() => r)))).some((root) => {
+    const rel = relative(root, real);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  });
+  if (!inside) throw new Error(`${kind} file ${full} is outside the working folder (${cwd()}) and the spec's folder; copy it there first`);
+  const info = await stat(real);
+  if (!info.isFile() || info.size > MAX_FILE_BYTES) throw new Error(`${kind} file ${full} is not a file under ${MAX_FILE_BYTES / 1024 / 1024} MB`);
+  return real;
+}
+
+async function collectFiles(value: Json, from: string, roots: string[]): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   const visit = async (value: Json) => {
     if (Array.isArray(value)) for (const v of value) await visit(v);
     else if (value && typeof value === 'object') {
       for (const [k, v] of Object.entries(value)) {
         if ((k === 'image' || k === 'import') && typeof v === 'string' && v && !v.startsWith('asset:')) {
-          const full = abs(v, from);
+          const full = await checkedPath(k, v, from, roots);
           (value as JsonObject)[k] = full;
-          if (!(full in files)) {
-            try {
-              files[full] = (await readFile(full)).toString('base64');
-            } catch {
-              throw new Error(`${k} file not found: ${full}`);
-            }
-          }
+          if (!(full in files)) files[full] = (await readFile(full)).toString('base64');
         } else await visit(v);
       }
     }
@@ -420,7 +446,7 @@ server.registerTool(
   async ({ patch, ...rest }) =>
     safe(async () => {
       const copy = JSON.parse(JSON.stringify(patch)) as JsonObject;
-      const files = await collectFiles(copy, cwd());
+      const files = await collectFiles(copy, cwd(), [cwd()]);
       return call('patch_model', { ...rest, patch: copy, files });
     }),
 );
@@ -534,6 +560,7 @@ server.registerTool(
   async ({ path, force: f }) =>
     safe(async () => {
       const full = abs(path);
+      if (extname(full).toLowerCase() !== '.ds3') return textResult('path must be a .ds3 file', true);
       const data = (await readFile(full)).toString('base64');
       return call('open_file', { name: full.split(/[\\/]/).pop(), data, force: f });
     }),
