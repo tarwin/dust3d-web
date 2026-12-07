@@ -23,6 +23,11 @@ watch(
         <a href="https://github.com/huxingyi/dust3d" target="_blank" rel="noopener">GitHub</a>
         (<a href="https://github.com/huxingyi/dust3d/blob/master/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
       </p>
+      <p>
+        The source of this web version is on
+        <a href="https://github.com/tarwin/dust3d-web" target="_blank" rel="noopener">GitHub</a> too
+        (<a href="https://github.com/tarwin/dust3d-web/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
+      </p>
     </section>
     <h2>Keyboard and mouse</h2>
     <div class="help-columns">

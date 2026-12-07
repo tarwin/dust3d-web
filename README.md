@@ -122,3 +122,8 @@ pnpm deploy:draft   # same, to a preview URL instead
 - **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
   `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
   `-DDUST3D_LOG=ON` brings it back).
+
+## Licence
+
+MIT, the same as upstream Dust3D: see [LICENSE](LICENSE). Dust3D itself (`vendor/dust3d`) keeps
+its own [MIT licence](vendor/dust3d/LICENSE).
