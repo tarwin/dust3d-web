@@ -577,6 +577,40 @@ export class EditorDocument {
     this.touch();
   }
 
+  /** Whether `componentId` is `ancestorId` or inside it. */
+  isWithin(componentId: string, ancestorId: string): boolean {
+    // (bounded: a malformed file's parents may form a cycle)
+    const seen = new Set<string>();
+    for (let p: string | undefined = componentId; p && !seen.has(p); p = this.parentOfComponent(p)) {
+      if (p === ancestorId) return true;
+      seen.add(p);
+    }
+    return false;
+  }
+
+  /**
+   * Moves components, in the order given, into a group ('' for the root), before one of
+   * its children (at its end when `before` is undefined). One inside another that moves
+   * goes with it; a group never goes into itself.
+   */
+  moveComponents(componentIds: string[], parentId: string, before?: string) {
+    let ids = componentIds.filter((id) => this.snapshot.components.has(id));
+    ids = ids.filter((id) => !ids.some((other) => other !== id && this.isWithin(id, other)));
+    if (!ids.length || ids.some((id) => this.isWithin(parentId, id))) return;
+    // the first child staying put from `before` on is where they go
+    const siblings = this.childrenOf(parentId);
+    let at = before ? siblings.indexOf(before) : -1;
+    while (at >= 0 && at < siblings.length && ids.includes(siblings[at])) at++;
+    const anchor = at >= 0 && at < siblings.length ? siblings[at] : undefined;
+    for (const id of ids) this.detachComponent(id);
+    const parent = this.componentRecord(parentId);
+    const children = splitIds(parent.children);
+    const to = anchor ? children.indexOf(anchor) : -1;
+    children.splice(to >= 0 ? to : children.length, 0, ...ids);
+    parent.children = children.join(',');
+    this.touch();
+  }
+
   private componentRecord(componentId: string): Attrs {
     return (componentId && this.snapshot.components.get(componentId)) || this.snapshot.rootComponent;
   }

@@ -272,7 +272,11 @@ export class SkeletonView {
     this.canvas.style.width = `${w}px`;
     this.canvas.style.height = `${h}px`;
     if (first) this.fit();
-    this.requestDraw();
+    // Resizing clears the canvas: draw again now (a resize observer runs before the
+    // page is painted), not on the next frame, or a blank frame flickers through.
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.draw();
   }
 
   // -------------------------------------------------------------------------------

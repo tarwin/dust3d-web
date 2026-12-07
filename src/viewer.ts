@@ -453,7 +453,9 @@ export class Viewer {
     this.edgeMaterial.resolution.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.requestRender();
+    // Resizing clears the canvas: draw again now (a resize observer runs before the
+    // page is painted), not on the next frame, or a blank frame flickers through.
+    this.renderer.render(this.scene, this.camera);
   }
 
   private requestRender() {

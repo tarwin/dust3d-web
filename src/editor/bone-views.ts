@@ -34,7 +34,8 @@ export class MiniView {
     this.controls.enableZoom = false;
     this.controls.enablePan = false;
     this.controls.addEventListener('change', () => this.render());
-    new ResizeObserver(() => this.render()).observe(this.element);
+    // drawn at once, before the resized page is painted (a frame later would flicker)
+    new ResizeObserver(() => this.draw()).observe(this.element);
   }
 
   /** Shows these objects (disposing what was there), framed to fit. */
@@ -68,21 +69,24 @@ export class MiniView {
 
   private render() {
     cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => {
-      const width = this.element.clientWidth;
-      const height = this.element.clientHeight;
-      if (!width || !height || !this.element.isConnected) return;
-      if (!this.renderer) {
-        this.renderer = new THREE.WebGLRenderer({ canvas: this.element, antialias: true, alpha: true });
-        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-        this.renderer.setClearColor(0x000000, 0);
-      }
-      this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-      this.renderer.setSize(width, height, false);
-      this.camera.aspect = width / height;
-      this.camera.updateProjectionMatrix();
-      this.renderer.render(this.scene, this.camera);
-    });
+    this.frame = requestAnimationFrame(() => this.draw());
+  }
+
+  private draw() {
+    cancelAnimationFrame(this.frame);
+    const width = this.element.clientWidth;
+    const height = this.element.clientHeight;
+    if (!width || !height || !this.element.isConnected) return;
+    if (!this.renderer) {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.element, antialias: true, alpha: true });
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.setClearColor(0x000000, 0);
+    }
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.render(this.scene, this.camera);
   }
 }
 

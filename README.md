@@ -2,10 +2,10 @@
 
 A browser version of [Dust3D](https://github.com/huxingyi/dust3d) (MIT). The upstream C++
 core (`vendor/dust3d/dust3d`, no Qt) is compiled to multithreaded WebAssembly. The UI is
-new: TypeScript + Three.js.
+new: Vue 3, TypeScript and Three.js.
 
 ```
-page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker (engine.worker.ts)
+page (app/controller.ts)           ── snapshot XML ──▶  engine worker (engine.worker.ts)
   owns the document                ◀── mesh buffers ──    WASM runtime thread
                                                             └─ generation pthread (engine.cc)
                                                                  └─ core's std::threads (worker pool)
@@ -17,8 +17,11 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 | `src/document/document.ts` | Editing: add/connect/move/resize/delete nodes, part merge and split, part flags, undo/redo, .ds3 save |
 | `src/document/dirty.ts` | Diffs each snapshot against the last generated one to set `__dirty`, so only changed parts rebuild |
 | `src/editor/skeleton-view.ts` | The 2D skeleton editor (front and side profiles on one canvas) |
-| `src/editor/parts-panel.ts` | Component tree: groups (group, ungroup, reorder, nest), colour, visibility, lock |
-| `src/editor/part-options.ts` | Properties of the selected part or group: the desktop's options per role (cut face, deform, material, paint, hair, imported model, texture image, ornament, shading, equipment slot, stitching, wrap) |
+| `src/app/store.ts` | The UI's shared state, the open document, and the selection |
+| `src/app/controller.ts` | Generation, texturing, rigging, animation previews, open/save/export, reference image, keyboard |
+| `src/App.vue`, `src/components/` | The UI. The 2D editor, 3D view and previews stay plain classes, mounted into the components |
+| `src/components/PartsTree.vue` | Component tree as a list or grid: select (⇧ range, ⌘ toggle), drag to reorder or nest, group, ungroup, rename, colour, visibility (⌘/⌥-click the eye to solo), lock |
+| `src/editor/part-options-model.ts` | Properties of the selected part or group, as data for `PartOptions.vue`: the desktop's options per role (cut face, deform, material, paint, hair, imported model, texture image, ornament, shading, equipment slot, stitching, wrap), and the shared ones for several parts |
 | `src/editor/thumbnails.ts` | Part and group thumbnails from the core's per-component preview meshes |
 | `src/editor/bone-views.ts` | The Rig tab's Template and Skinned previews (the desktop's bone panel) |
 | `src/splitter.ts` | Resizable panes (sizes remembered) |
@@ -28,7 +31,7 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 | `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
 | `engine/src/texture.cc`, `imported.cc` | Texturing and imported models: the desktop app's `uv_map_generator.cc` and `glb_reader.cc`, compiled unmodified |
 | `engine/src/rig.cc` | Rig templates, rigging (after texturing, as the desktop does) and the animation catalog |
-| `src/editor/rig-panel.ts` | Rig type, bone of the selected edges, animations and their parameters |
+| `src/components/RigPanel.vue`, `AnimationPanel.vue` | The Rig tab (rig type, bone tree, edge assignment) and the Animation tab (animations and their parameters) |
 | `engine/qtshim/` | Header-only stand-in for the bit of Qt those two files use (`QImage`, `QPainter`, `QColor`, …) |
 
 ## Setup
@@ -39,6 +42,7 @@ npm install
 npm run build:engine     # needs emsdk (https://emscripten.org), e.g. ~/emsdk
 npm run fetch:models     # test models into public/models (reference photos as JPEG; --original keeps them as upstream)
 npm run dev              # http://localhost:5173
+npm run typecheck        # TypeScript and the .vue components (vue-tsc, on TypeScript 6; see tools/vue-tsc.mjs)
 npm test                 # all of the below
 npm run test:snapshot    # XML and .ds3 round trips are lossless
 npm run test:models      # every test model generates (Node build of the engine)
@@ -81,7 +85,7 @@ Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the d
   y 0..1 in canvas units, as the desktop's turnaround image does, so models made there line
   up. Any image the browser can read is stored as PNG. Setting it marks the document
   modified, but it is not an undo step (nor is it on the desktop).
-- **Part and group options follow the desktop's.** `part-options.ts` mirrors
+- **Part and group options follow the desktop's.** `part-options-model.ts` mirrors
   `component_property_widget.cc`: the same sections for the same roles, ranges and
   defaults. A value equal to the core's default is removed rather than written.
 - **3D picking uses the skeleton.** Upstream no longer reports which node each triangle came

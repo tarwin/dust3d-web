@@ -82,6 +82,10 @@ kbd {
   min-height: 0;
 }
 .pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+/* the app's root takes no box: its children are the body's grid rows */
+#app { display: contents; }
+/* a 2D or 3D view's own canvas */
+.view-host { position: absolute; inset: 0; }
 .skeleton-pane { background: var(--canvas); border-right: 1px solid var(--line); }
 .skeleton-canvas { display: block; touch-action: none; outline: none; }
 .viewport canvas { display: block; width: 100%; height: 100%; }
@@ -147,8 +151,23 @@ kbd {
   color: var(--muted);
 }
 .parts-list { list-style: none; margin: 0; padding: 0 6px 12px; overflow-y: auto; flex: 1; }
+/* lists you click to select in: ⇧-click picks a range of rows, not the text */
+.parts-list, .bone-tree, .anim-list { user-select: none; -webkit-user-select: none; }
+.parts-list input, .anim-list input { user-select: text; -webkit-user-select: text; }
 .parts-empty { padding: 8px 6px; color: var(--muted); }
-.part-row { border-radius: 6px; margin-bottom: 2px; }
+.part-row { position: relative; margin-bottom: 2px; }
+/* drag and drop: a line where the rows would go, or the group they would go into */
+.part-row.drop-before::after, .part-row.drop-after::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
+.part-row.drop-before::after { top: -2px; }
+.part-row.drop-after::after { bottom: -2px; }
+.part-row.drop-into > .part-head { outline: 1px dashed var(--accent); outline-offset: -1px; background: rgb(242 181 68 / 0.08); }
+.parts-list.drop-root { outline: 1px dashed var(--accent); outline-offset: -3px; }
+.part-tile.drop-before::after, .part-tile.drop-after::after { content: ''; position: absolute; top: 4px; bottom: 4px; width: 2px; background: var(--accent); pointer-events: none; }
+.part-tile.drop-before::after { left: -4px; }
+.part-tile.drop-after::after { right: -4px; }
+.part-tile.drop-into { border: 1px dashed var(--accent); background: rgb(242 181 68 / 0.08); }
+.crumb.drop-into { outline: 1px dashed var(--accent); }
+.tree-tools .tool-icon { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
 .part-row.selected { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--accent); }
 .part-row.hidden-part .part-name { opacity: 0.45; }
 .part-head {
@@ -210,7 +229,16 @@ input.rename { flex: 1; min-width: 0; font: inherit; }
 .side-tabs button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
 .side-panel { flex: 1 1 62%; overflow-y: auto; overflow-x: hidden; min-height: 0; padding-bottom: 12px; }
 .side-panel[hidden] { display: none; }
-.options-title { margin: 10px 12px 4px; font-size: 13px; font-weight: 600; }
+.options-title {
+  display: block; width: calc(100% - 16px); margin: 8px 8px 2px; padding: 2px 4px;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text);
+  background: transparent; border: 1px solid transparent; border-radius: 4px;
+}
+.options-title:hover { border-color: var(--line); }
+.options-title.multi, .options-title.multi:hover { border-color: transparent; color: var(--muted); }
+.options-title:focus { background: var(--canvas); border-color: var(--accent); outline: none; }
+.options-title::placeholder { color: var(--text); opacity: 1; }
+.part-tile input.rename { width: 100%; font-size: 11px; text-align: center; padding: 1px 2px; }
 .options-section { border-top: 1px solid var(--line); padding: 2px 0 6px; }
 .options-section:first-of-type { border-top: none; }
 .options-section > summary { cursor: pointer; padding: 6px 12px 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; user-select: none; }
@@ -227,7 +255,7 @@ input.rename { flex: 1; min-width: 0; font: inherit; }
 .rig-row select { flex: 1; min-width: 0; }
 .rig-hint { margin: 2px 12px 6px; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .anim-list { list-style: none; margin: 0; padding: 0 6px; }
-.anim-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; }
+.anim-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; }
 .anim-row.selected { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--accent); }
 .anim-editor { padding: 4px 8px 10px 30px; display: grid; gap: 3px; }
 .anim-param { display: grid; grid-template-columns: 92px 1fr 36px; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
@@ -360,13 +388,21 @@ canvas.bone-view { display: block; width: calc(100% - 24px); height: 200px; marg
 
 /* ---- right column: Parts and Rig tabs ---- */
 .top-tabs { flex: none; align-items: center; border-top: none; padding: 2px 8px 0; }
-.top-tabs button[role='tab'] { font-size: 11.5px; padding: 9px 10px 8px; }
+.top-tabs button[role='tab'] { font-size: 11.5px; padding: 9px 10px 8px; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a narrow column: tighter tabs, so all three fit beside the view switch */
+@container (max-width: 250px) { .top-tabs button[role='tab'] { padding-inline: 6px; letter-spacing: 0.04em; } }
+.parts-pane { container-type: inline-size; }
+.rig-hint a { color: var(--accent); }
 .top-tabs .view-toggle { margin-left: auto; display: none; letter-spacing: 0; text-transform: none; }
 .top-tabs.on-parts .view-toggle { display: inline-flex; }
-.top-tabs .view-toggle button { font-size: 12px; padding: 1px 7px; line-height: 1.3; }
+.top-tabs .view-toggle button { font-size: 12px; padding: 1px 7px 3px; line-height: 1.3; background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); }
+/* the view showing, marked as the tabs mark theirs */
+.top-tabs .view-toggle button[aria-pressed='true'] { color: var(--text); background: none; border-bottom-color: var(--accent); }
+.top-tabs .view-toggle button:hover { color: var(--text); }
 .side-page { flex: 1 1 auto; min-height: 0; }
 .side-page[hidden] { display: none !important; }
 .parts-page { display: flex; flex-direction: column; }
 .parts-page .tree-container { padding-top: 6px; }
 .parts-page .side-panel { border-top: 1px solid var(--line); }
 .rig-panel { padding-top: 6px; }
+.rig-panel > .anim-list:first-child { margin-top: 6px; }

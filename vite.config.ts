@@ -1,3 +1,4 @@
+import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
 
 // The engine uses WebAssembly threads (SharedArrayBuffer), which browsers only allow
@@ -8,6 +9,7 @@ const crossOriginIsolation = {
 };
 
 export default defineConfig({
+  plugins: [vue()],
   server: { headers: crossOriginIsolation },
   preview: { headers: crossOriginIsolation },
   worker: { format: 'es' },

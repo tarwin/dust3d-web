@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node tools/vue-tsc.mjs --noEmit && vite build",
     "preview": "vite preview",
     "build:engine": "bash tools/build-engine.sh",
     "test:models": "node tools/test-models.ts",
@@ -15,15 +15,20 @@
     "test:incremental": "node tools/test-incremental.ts",
     "test:snapshot": "node tools/test-snapshot.ts",
     "test:textures": "node tools/test-textures.ts",
-    "test:rig": "node tools/test-rig.ts"
+    "test:rig": "node tools/test-rig.ts",
+    "typecheck": "node tools/vue-tsc.mjs --noEmit"
   },
   "dependencies": {
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
+    "@vitejs/plugin-vue": "^6.1.1",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "typescript6": "npm:typescript@^6.0.3",
+    "vite": "^8.4.1",
+    "vue-tsc": "^3.4.1"
   }
 }
