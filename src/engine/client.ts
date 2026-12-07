@@ -1,6 +1,14 @@
 // Page-side handle on the engine worker.
 
-import type { FromEngine, MeshBuffers, TexturedMesh, ToEngine } from './protocol.ts';
+import type { AnimationClipData, AnimationTypeInfo, FromEngine, MeshBuffers, TexturedMesh, ToEngine } from './protocol.ts';
+
+export interface AnimationResult {
+  job: number;
+  status: 0 | 1 | 3;
+  engineMs: number;
+  log: string;
+  clip?: AnimationClipData;
+}
 
 export interface GenerateResult {
   id: number;
@@ -23,7 +31,7 @@ export interface TextureResult {
 }
 
 export class EngineClient {
-  readonly ready: Promise<{ threads: number }>;
+  readonly ready: Promise<{ threads: number; animationTypes: Record<string, AnimationTypeInfo> }>;
   /** Called with each finished generation. Superseded requests never report. */
   onResult?: (result: GenerateResult) => void;
   onError?: (message: string) => void;
@@ -32,12 +40,19 @@ export class EngineClient {
   private worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'dust3d-engine' });
   private nextId = 1;
   private sentAt = new Map<number, number>();
+  private nextJob = 1;
+  private animationCallbacks = new Map<number, (result: AnimationResult) => void>();
 
   constructor() {
     this.ready = new Promise((resolve, reject) => {
       this.worker.onmessage = (event: MessageEvent<FromEngine>) => {
         const message = event.data;
-        if (message.type === 'ready') resolve({ threads: message.threads });
+        if (message.type === 'ready') resolve({ threads: message.threads, animationTypes: message.animationTypes });
+        else if (message.type === 'animation') {
+          const callback = this.animationCallbacks.get(message.job);
+          this.animationCallbacks.delete(message.job);
+          callback?.({ job: message.job, status: message.status, engineMs: message.ms, log: message.log, clip: message.clip });
+        }
         else if (message.type === 'error') {
           reject(new Error(message.message));
           this.onError?.(message.message);
@@ -85,6 +100,14 @@ export class EngineClient {
   /** UV-unwrap and texture generation `id`'s mesh (skipped, status 3, if no longer the latest). */
   texture(id: number, maxAtlasSize = 2048) {
     this.send({ type: 'texture', id, maxAtlasSize });
+  }
+
+  /** Generate an animation on the rig of the texture result for generation `id`. */
+  animate(id: number, animationType: string, params: Record<string, string>): Promise<AnimationResult> {
+    const job = this.nextJob++;
+    const result = new Promise<AnimationResult>((resolve) => this.animationCallbacks.set(job, resolve));
+    this.send({ type: 'animate', id, job, animationType, params });
+    return result;
   }
 
   setSmoothShadingAngle(degrees: number) {

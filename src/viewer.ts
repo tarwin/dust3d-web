@@ -1,10 +1,11 @@
-// Three.js preview of the generated mesh: smooth-shaded body with vertex colours (or,
-// once the engine has textured it, the UV-mapped mesh and its texture maps), plus the
-// quad/triangle face edges Dust3D draws as its wireframe.
+// Three.js preview of the generated mesh: smooth-shaded body with vertex colours, plus
+// the quad/triangle face edges Dust3D draws as its wireframe. Once the engine has
+// textured the mesh, the UV-mapped mesh and its texture maps; once it has rigged it, a
+// skinned mesh on the rig's skeleton, which plays the document's animations.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { MeshBuffers, RgbaImage, TexturedMesh } from './engine/protocol.ts';
+import type { AnimationClipData, MeshBuffers, RgbaImage, RigData, TexturedMesh } from './engine/protocol.ts';
 
 function dataTexture(image: RgbaImage, colorSpace: THREE.ColorSpace): THREE.DataTexture {
   const texture = new THREE.DataTexture(image.data, image.width, image.height, THREE.RGBAFormat);
@@ -19,12 +20,87 @@ function dataTexture(image: RgbaImage, colorSpace: THREE.ColorSpace): THREE.Data
   return texture;
 }
 
+function geometryOf(mesh: MeshBuffers): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colors, 4));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** A skinned mesh on the rig's skeleton, in the rig's (grounded) space. */
+function buildSkinned(geometry: THREE.BufferGeometry, rig: RigData, material: THREE.Material): THREE.SkinnedMesh {
+  const skinned = geometry.clone();
+  skinned.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(Uint16Array.from(rig.skinJoints), 4));
+  skinned.setAttribute('skinWeight', new THREE.Float32BufferAttribute(rig.skinWeights, 4));
+  const world = rig.bones.map((_, i) => new THREE.Matrix4().fromArray(rig.boneMatrices, i * 32));
+  const inverses = rig.bones.map((_, i) => new THREE.Matrix4().fromArray(rig.boneMatrices, i * 32 + 16));
+  const index = new Map(rig.bones.map((bone, i) => [bone.name, i]));
+  const bones = rig.bones.map((bone) => Object.assign(new THREE.Bone(), { name: bone.name }));
+  const mesh = new THREE.SkinnedMesh(skinned, material);
+  rig.bones.forEach((bone, i) => {
+    const parent = index.get(bone.parent);
+    // local = parent world⁻¹ × world
+    const local = parent === undefined ? world[i].clone() : world[parent].clone().invert().multiply(world[i]);
+    local.decompose(bones[i].position, bones[i].quaternion, bones[i].scale);
+    (parent === undefined ? mesh : bones[parent]).add(bones[i]);
+  });
+  mesh.bind(new THREE.Skeleton(bones, inverses), new THREE.Matrix4());
+  return mesh;
+}
+
+/** A Three.js clip from the engine's per-frame bone world matrices. */
+export function toThreeClip(name: string, rig: RigData, clip: AnimationClipData): THREE.AnimationClip {
+  const boneCount = rig.bones.length;
+  const stride = 1 + boneCount * 16;
+  const index = new Map(rig.bones.map((bone, i) => [bone.name, i]));
+  const parents = rig.bones.map((bone) => index.get(bone.parent));
+  const times = new Float32Array(clip.frames);
+  const positions = rig.bones.map(() => new Float32Array(clip.frames * 3));
+  const rotations = rig.bones.map(() => new Float32Array(clip.frames * 4));
+  const scales = rig.bones.map(() => new Float32Array(clip.frames * 3));
+  const world = rig.bones.map(() => new THREE.Matrix4());
+  const local = new THREE.Matrix4();
+  const inverse = new THREE.Matrix4();
+  const [p, q, s] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+  for (let f = 0; f < clip.frames; f++) {
+    const at = f * stride;
+    times[f] = clip.data[at];
+    for (let b = 0; b < boneCount; b++) world[b].fromArray(clip.data, at + 1 + b * 16);
+    for (let b = 0; b < boneCount; b++) {
+      const parent = parents[b];
+      if (parent === undefined) local.copy(world[b]);
+      else local.multiplyMatrices(inverse.copy(world[parent]).invert(), world[b]);
+      local.decompose(p, q, s);
+      // keep quaternions on one hemisphere so interpolation takes the short way
+      if (f > 0) {
+        const r = rotations[b];
+        if (r[f * 4 - 4] * q.x + r[f * 4 - 3] * q.y + r[f * 4 - 2] * q.z + r[f * 4 - 1] * q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      }
+      p.toArray(positions[b], f * 3);
+      q.toArray(rotations[b], f * 4);
+      s.toArray(scales[b], f * 3);
+    }
+  }
+  const tracks: THREE.KeyframeTrack[] = [];
+  rig.bones.forEach((bone, b) => {
+    tracks.push(new THREE.VectorKeyframeTrack(`${bone.name}.position`, times, positions[b]));
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${bone.name}.quaternion`, times, rotations[b]));
+    tracks.push(new THREE.VectorKeyframeTrack(`${bone.name}.scale`, times, scales[b]));
+  });
+  return new THREE.AnimationClip(name, clip.duration, tracks);
+}
+
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
   private controls: OrbitControls;
+  /** Positions the model on the grid (see frameModel). */
   private model = new THREE.Group();
+  /** The rigged mesh stands on y = 0; this undoes that so it lines up with the plain mesh. */
+  private content = new THREE.Group();
   private body: THREE.Mesh;
   private edges: THREE.LineSegments;
   private grid: THREE.GridHelper;
@@ -34,8 +110,14 @@ export class Viewer {
   private autoFrame = false;
   private plainMaterial: THREE.MeshStandardMaterial;
   private texturedMaterial?: THREE.MeshStandardMaterial;
-  /** Whether a textured mesh is showing (else vertex colours). */
-  textured = false;
+  private textured?: TexturedMesh;
+  private skinned?: THREE.SkinnedMesh;
+  private skeletonHelper?: THREE.SkeletonHelper;
+  private mixer?: THREE.AnimationMixer;
+  private lastTick = 0;
+  private showTexture = true;
+  private showBones = false;
+  private showWireframe = true;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -70,7 +152,8 @@ export class Viewer {
       new THREE.BufferGeometry(),
       new THREE.LineBasicMaterial({ color: 0x0b0d12, transparent: true, opacity: 0.45 }),
     );
-    this.model.add(this.body, this.edges);
+    this.content.add(this.body, this.edges);
+    this.model.add(this.content);
     this.scene.add(this.model);
 
     this.camera.position.set(1.6, 1.1, 2.4);
@@ -84,23 +167,26 @@ export class Viewer {
   }
 
   /**
-   * The generated mesh as a binary glTF: with UVs and the texture maps when the
-   * textured mesh is showing, else with vertex colours.
+   * The generated mesh as a binary glTF: with UVs and the texture maps when the texture
+   * is showing (else vertex colours); rigged, with its skin and the given clips.
    */
-  async exportGlb(name: string): Promise<ArrayBuffer> {
+  async exportGlb(name: string, clips: THREE.AnimationClip[] = []): Promise<ArrayBuffer> {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    const useTexture = this.showTexture && !!this.texturedMaterial;
     let material: THREE.MeshStandardMaterial;
-    if (this.textured && this.texturedMaterial) {
-      material = this.texturedMaterial.clone();
+    if (useTexture) {
+      material = this.texturedMaterial!.clone();
       material.polygonOffset = false;
     } else {
       material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
     }
     const geometry = this.body.geometry.clone();
-    if (this.textured) geometry.deleteAttribute('color'); // the texture carries the colour
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
-    const result = await new GLTFExporter().parseAsync(mesh, { binary: true });
+    if (useTexture) geometry.deleteAttribute('color'); // the texture carries the colour
+    else geometry.deleteAttribute('uv');
+    const rig = this.textured?.rig;
+    const object = rig ? buildSkinned(geometry, rig, material) : new THREE.Mesh(geometry, material);
+    object.name = name;
+    const result = await new GLTFExporter().parseAsync(object, { binary: true, animations: rig ? clips : [] });
     return result as ArrayBuffer;
   }
 
@@ -108,31 +194,53 @@ export class Viewer {
     return (this.body.geometry.getAttribute('position')?.count ?? 0) / 3;
   }
 
+  /** The rig of the mesh showing, if it is rigged. */
+  get rig(): RigData | undefined {
+    return this.textured?.rig;
+  }
+
   set wireframe(visible: boolean) {
-    this.edges.visible = visible;
-    this.requestRender();
+    this.showWireframe = visible;
+    this.updateVisibility();
+  }
+
+  /** Texture maps (when textured) or vertex colours. */
+  set texture(visible: boolean) {
+    this.showTexture = visible;
+    this.applyMaterial();
+  }
+
+  set bones(visible: boolean) {
+    this.showBones = visible;
+    this.updateVisibility();
   }
 
   /**
-   * Swap in a newly generated mesh. frame: 'once' re-aims the camera (an opened
-   * document); 'follow' re-aims now and at later meshes until the user takes the
-   * camera (a document being built from nothing).
+   * Swap in a newly generated mesh (vertex colours, not rigged). frame: 'once' re-aims
+   * the camera (an opened document); 'follow' re-aims now and at later meshes until the
+   * user takes the camera (a document being built from nothing).
    */
   setMesh(mesh: MeshBuffers, { frame }: { frame?: 'once' | 'follow' } = {}) {
     if (frame === 'follow') this.autoFrame = true;
+    this.stopAnimation();
+    this.dropRig();
+    this.disposeTextured();
+    this.textured = undefined;
+    this.content.position.y = 0;
     this.setGeometry(mesh);
-    this.body.material = this.plainMaterial;
-    this.textured = false;
-
+    this.applyMaterial();
     if (frame === 'once' || this.autoFrame) this.frameModel();
     this.requestRender();
   }
 
-  /** Swap in the UV-mapped mesh and its texture maps (for the mesh last set). */
+  /** Swap in the UV-mapped (and maybe rigged) mesh and its texture maps, for the mesh last set. */
   setTexturedMesh(mesh: TexturedMesh) {
-    this.setGeometry(mesh);
-    (this.body.geometry as THREE.BufferGeometry).setAttribute('uv', new THREE.BufferAttribute(mesh.uvs, 2));
+    this.stopAnimation();
+    this.dropRig();
     this.disposeTextured();
+    this.textured = mesh;
+    this.setGeometry(mesh);
+    this.body.geometry.setAttribute('uv', new THREE.BufferAttribute(mesh.uvs, 2));
     const material = new THREE.MeshStandardMaterial({
       map: dataTexture(mesh.color, THREE.SRGBColorSpace),
       roughness: mesh.orm && mesh.hasRoughness ? 1 : 0.8,
@@ -150,8 +258,69 @@ export class Viewer {
       if (mesh.hasOcclusion) material.aoMap = orm;
     }
     this.texturedMaterial = material;
+    this.content.position.y = -(mesh.rig?.groundOffset ?? 0);
+    if (mesh.rig) {
+      this.skinned = buildSkinned(this.body.geometry, mesh.rig, material);
+      this.skeletonHelper = new THREE.SkeletonHelper(this.skinned);
+      (this.skeletonHelper.material as THREE.LineBasicMaterial).depthTest = false;
+      this.skeletonHelper.renderOrder = 1;
+      this.content.add(this.skinned, this.skeletonHelper);
+    }
+    this.applyMaterial();
+    this.updateVisibility();
+  }
+
+  /** Play a clip on the rigged mesh, looping; undefined returns to the rest pose. */
+  playAnimation(clip: THREE.AnimationClip | undefined) {
+    this.stopAnimation();
+    if (!clip || !this.skinned) return this.updateVisibility();
+    this.mixer = new THREE.AnimationMixer(this.skinned);
+    this.mixer.clipAction(clip).play();
+    this.lastTick = performance.now();
+    this.updateVisibility();
+  }
+
+  get animating(): boolean {
+    return !!this.mixer;
+  }
+
+  private stopAnimation() {
+    if (!this.mixer) return;
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.mixer.getRoot());
+    this.mixer = undefined;
+    this.skinned?.skeleton.pose();
+    this.requestRender();
+  }
+
+  private dropRig() {
+    if (this.skinned) {
+      this.content.remove(this.skinned);
+      this.skinned.geometry.dispose();
+      this.skinned.skeleton.dispose();
+      this.skinned = undefined;
+    }
+    if (this.skeletonHelper) {
+      this.content.remove(this.skeletonHelper);
+      this.skeletonHelper.dispose();
+      this.skeletonHelper = undefined;
+    }
+  }
+
+  private applyMaterial() {
+    const material = this.showTexture && this.texturedMaterial ? this.texturedMaterial : this.plainMaterial;
     this.body.material = material;
-    this.textured = true;
+    if (this.skinned) this.skinned.material = material;
+    this.requestRender();
+  }
+
+  private updateVisibility() {
+    // Rigged: the skinned mesh stands in for the body (identical at rest); the face
+    // edges do not follow the skin, so they hide while a clip plays.
+    this.body.visible = !this.skinned;
+    if (this.skinned) this.skinned.visible = true;
+    if (this.skeletonHelper) this.skeletonHelper.visible = this.showBones;
+    this.edges.visible = this.showWireframe && !this.mixer;
     this.requestRender();
   }
 
@@ -165,14 +334,8 @@ export class Viewer {
   }
 
   private setGeometry(mesh: MeshBuffers) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colors, 4));
-    geometry.computeBoundingSphere();
     this.body.geometry.dispose();
-    this.body.geometry = geometry;
-
+    this.body.geometry = geometryOf(mesh);
     const lines = new THREE.BufferGeometry();
     lines.setAttribute('position', new THREE.BufferAttribute(mesh.edges, 3));
     this.edges.geometry.dispose();
@@ -212,8 +375,14 @@ export class Viewer {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
-      // damping keeps the controls moving for a few frames after input
-      if (this.controls.update()) this.requestRender();
+      let again = this.controls.update(); // damping keeps moving for a few frames after input
+      if (this.mixer) {
+        const now = performance.now();
+        this.mixer.update(Math.min((now - this.lastTick) / 1000, 0.1));
+        this.lastTick = now;
+        again = true;
+      }
+      if (again) this.requestRender();
       this.renderer.render(this.scene, this.camera);
     });
   }

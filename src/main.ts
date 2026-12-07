@@ -1,10 +1,11 @@
 import { DirtyTracker } from './document/dirty.ts';
 import { EditorDocument } from './document/document.ts';
-import { isTrue } from './document/snapshot.ts';
+import { isTrue, serializeSnapshotXml } from './document/snapshot.ts';
 import { PartsPanel } from './editor/parts-panel.ts';
+import { RigPanel } from './editor/rig-panel.ts';
 import { type EditMode, SkeletonView, isTyping } from './editor/skeleton-view.ts';
 import { EngineClient, type GenerateResult } from './engine/client.ts';
-import { Viewer } from './viewer.ts';
+import { toThreeClip, Viewer } from './viewer.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -27,6 +28,7 @@ const ui = {
   parts: $<HTMLElement>('parts-pane'),
   wireframe: $<HTMLInputElement>('wireframe-toggle'),
   texture: $<HTMLInputElement>('texture-toggle'),
+  bones: $<HTMLInputElement>('bones-toggle'),
   textureMs: $<HTMLElement>('stat-texture'),
   dropHint: $<HTMLElement>('drop-hint'),
   status: $<HTMLElement>('status'),
@@ -48,6 +50,13 @@ const parts = new PartsPanel(ui.parts, doc, {
     skeleton.select(ids, [], additive);
   },
 });
+const rigContainer = document.createElement('section');
+rigContainer.className = 'rig-panel';
+ui.parts.append(rigContainer);
+const rigPanel = new RigPanel(rigContainer, doc, {
+  selectedEdges: () => skeleton.selectedEdges,
+  onPreview: () => void updatePreview(),
+});
 
 // ---------------------------------------------------------------------------------
 // Generation: one request in flight; edits made meanwhile are batched into the next.
@@ -65,13 +74,45 @@ const TEXTURE_DELAY_MS = 250;
 let latestMeshId = 0;
 let textureTimer = 0;
 
+// The generation whose textured (and rigged) result is showing, if any.
+let texturedId = 0;
+let animationJob = 0;
+
+/** Texture jobs also rig: needed for the texture, or for a rig type. */
+function wantsTextureJob() {
+  return ui.texture.checked || rigPanel.rigType !== 'None';
+}
+
 function scheduleTexture() {
   clearTimeout(textureTimer);
-  if (!ui.texture.checked || !latestMeshId || inFlight || pending) return;
+  if (!wantsTextureJob() || !latestMeshId || inFlight || pending || texturedId === latestMeshId) return;
   const id = latestMeshId;
   textureTimer = window.setTimeout(() => {
-    if (id === latestMeshId && !inFlight && !pending && ui.texture.checked) engine.texture(id);
+    if (id === latestMeshId && !inFlight && !pending && wantsTextureJob()) engine.texture(id);
   }, TEXTURE_DELAY_MS);
+}
+
+/** Play the animation the rig panel previews on the current rig (or show the rest pose). */
+async function updatePreview() {
+  const animation = rigPanel.previewing ? doc.snapshot.animations.get(rigPanel.previewing) : undefined;
+  const job = ++animationJob;
+  const rig = viewer.rig;
+  if (!animation || !rig) {
+    viewer.playAnimation(undefined);
+    if (animation && rigPanel.rigType !== 'None') setStatus('Rigging…');
+    return;
+  }
+  const forId = texturedId;
+  const { id: _id, name, type, ...params } = animation;
+  const result = await engine.animate(forId, type, params);
+  if (job !== animationJob || forId !== texturedId) return; // superseded
+  if (result.status === 1 && result.clip) {
+    viewer.playAnimation(toThreeClip(name, rig, result.clip));
+    setStatus(`Playing ${name} (${result.engineMs.toFixed(0)} ms to generate)`);
+  } else if (result.status === 0) {
+    viewer.playAnimation(undefined);
+    setStatus(`Animation ${name}: ${result.log || 'failed'}`, true);
+  }
 }
 
 function requestGenerate() {
@@ -82,6 +123,7 @@ function requestGenerate() {
   pending = false;
   if (!doc.snapshot.nodes.size) {
     latestMeshId = 0;
+    texturedId = 0;
     viewer.setMesh(emptyMesh());
     ui.triangles.textContent = '0';
     setStatus('Empty document');
@@ -98,6 +140,7 @@ function requestGenerate() {
 engine.onResult = (result: GenerateResult) => {
   inFlight = false;
   latestMeshId = result.id;
+  texturedId = 0;
   viewer.setMesh(result.mesh, { frame: frameNext });
   frameNext = undefined;
   ui.triangles.textContent = (result.mesh.positions.length / 9).toLocaleString();
@@ -110,10 +153,14 @@ engine.onResult = (result: GenerateResult) => {
   else scheduleTexture();
 };
 engine.onTexture = (result) => {
-  if (result.id !== latestMeshId || !ui.texture.checked || inFlight) return; // superseded
+  if (result.id !== latestMeshId || inFlight) return; // superseded
   if (result.status === 1 && result.mesh) {
+    texturedId = result.id;
     viewer.setTexturedMesh(result.mesh);
     ui.textureMs.textContent = `${result.engineMs.toFixed(0)} ms`;
+    if (result.mesh.rigError) setStatus(`Rig: ${result.mesh.rigError}`, true);
+    else if (rigPanel.rigType !== 'None' && !result.mesh.rig) setStatus('Rig: assign bones to edges to rig the model', true);
+    void updatePreview();
   } else if (result.status === 0) {
     ui.textureMs.textContent = 'failed';
     console.warn('dust3d: texturing failed', result.log);
@@ -140,6 +187,8 @@ function setDocument(next: EditorDocument) {
   unsubscribe = doc.onChange(onDocumentChange);
   skeleton.setDocument(doc);
   parts.setDocument(doc);
+  rigPanel.setDocument(doc);
+  lastMeshKey = meshKey();
   resetNext = true;
   frameNext = doc.snapshot.nodes.size ? 'once' : 'follow';
   engine.setAssets(doc.assets);
@@ -147,11 +196,21 @@ function setDocument(next: EditorDocument) {
   requestGenerate();
 }
 
+// Edits that touch only animations leave the mesh (and rig) as they are.
+let lastMeshKey = '';
+function meshKey() {
+  return serializeSnapshotXml({ ...doc.snapshot, animations: new Map() });
+}
+
 function onDocumentChange(kind: 'content' | 'state') {
   if (kind === 'state') return updateChrome();
   skeleton.documentChanged();
   parts.render();
+  rigPanel.documentChanged();
   updateChrome();
+  const key = meshKey();
+  if (key === lastMeshKey) return void updatePreview();
+  lastMeshKey = key;
   requestGenerate();
 }
 
@@ -207,17 +266,27 @@ function save() {
 }
 
 function textureToggled() {
-  ui.textureMs.textContent = '–';
-  if (ui.texture.checked) return scheduleTexture();
-  clearTimeout(textureTimer);
-  // Back to the vertex-coloured mesh: regenerate from the cache (cheap).
-  pending = false;
-  if (!inFlight) requestGenerate();
+  viewer.texture = ui.texture.checked;
+  scheduleTexture();
 }
 
 async function exportGlb() {
   if (!viewer.triangleCount) return setStatus('Nothing to export yet', true);
-  download(await viewer.exportGlb(baseName()), `${baseName()}.glb`);
+  // Rigged: with the skin and every animation (as the desktop's glTF export).
+  const rig = viewer.rig;
+  const clips = [];
+  if (rig) {
+    const forId = texturedId;
+    for (const animation of doc.snapshot.animations.values()) {
+      const { id: _id, name, type, ...params } = animation;
+      const result = await engine.animate(forId, type, params);
+      if (result.status === 1 && result.clip) clips.push(toThreeClip(name, rig, result.clip));
+      else return setStatus(`Export: animation ${name} failed (${result.log || 'the model changed'})`, true);
+    }
+  } else if (rigPanel.rigType !== 'None' && wantsTextureJob()) {
+    setStatus('Exporting without the rig: it is not ready yet', true);
+  }
+  download(await viewer.exportGlb(baseName(), clips), `${baseName()}.glb`);
 }
 
 // ---------------------------------------------------------------------------------
@@ -245,7 +314,13 @@ skeleton.onModeChange = (mode) => {
   ui.modeSelect.setAttribute('aria-checked', String(mode === 'select'));
   ui.modeAdd.setAttribute('aria-checked', String(mode === 'add'));
 };
-skeleton.onSelectionChange = () => parts.render();
+skeleton.onSelectionChange = () => {
+  parts.render();
+  rigPanel.render();
+};
+ui.bones.onchange = () => (viewer.bones = ui.bones.checked);
+// For poking at the app from the console in development.
+if (import.meta.env.DEV) Object.assign(window, { dust3d: { get doc() { return doc; }, viewer, skeleton, rigPanel, engine } });
 
 // ---------------------------------------------------------------------------------
 // Wiring
@@ -358,10 +433,11 @@ async function init() {
   unsubscribe = doc.onChange(onDocumentChange);
   updateChrome();
   parts.render();
-  const { threads } = await engine.ready.catch((error: Error) => {
+  const { threads, animationTypes } = await engine.ready.catch((error: Error) => {
     setStatus(error.message, true);
     throw error;
   });
+  rigPanel.setAnimationTypes(animationTypes);
   ui.threads.textContent = String(threads);
 
   const paths: string[] = await fetch(`${import.meta.env.BASE_URL}models/index.json`)

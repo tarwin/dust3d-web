@@ -8,7 +8,12 @@
 // pthread after a mesh, on request; the engine skips it if a newer mesh exists.
 
 import { engineAssets } from '../document/assets.ts';
-import type { FromEngine, RgbaImage, TexturedMesh, ToEngine } from './protocol.ts';
+import type { AnimationClipData, FromEngine, RgbaImage, RigData, TexturedMesh, ToEngine } from './protocol.ts';
+
+// The rig templates the desktop app ships, straight from the submodule.
+const rigTemplates = Object.values(
+  import.meta.glob('../../vendor/dust3d/application/resources/rig_*.xml', { query: '?raw', import: 'default', eager: true }),
+) as string[];
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -17,6 +22,18 @@ interface EngineModule {
   HEAPU8: Uint8Array;
   onGenerated?: (id: number, ptr: number) => void;
   onTextured?: (id: number, ptr: number) => void;
+  onAnimated?: (job: number, ptr: number) => void;
+  _d3_add_rig_template(xml: number): number;
+  _d3_animation_catalog(): number;
+  _d3_animate(id: number, job: number, type: number, params: number): void;
+  _d3_result_skin_float_count(r: number): number;
+  _d3_result_skin_joints(r: number): number;
+  _d3_result_skin_weights(r: number): number;
+  _d3_result_json(r: number): number;
+  _d3_result_matrix_float_count(r: number): number;
+  _d3_result_matrices(r: number): number;
+  _d3_result_ground_offset(r: number): number;
+  _d3_result_rig_error(r: number): number;
   _malloc(size: number): number;
   _d3_texture(id: number, maxAtlasSize: number): void;
   _d3_add_image(idPtr: number, rgba: number, width: number, height: number): void;
@@ -98,6 +115,33 @@ function imageOf(r: number, which: number): RgbaImage | undefined {
   return { width, height, data: new Uint8ClampedArray(e.HEAPU8.slice(at, at + width * height * 4).buffer) };
 }
 
+function rigOf(r: number): RigData | undefined {
+  const e = engine!;
+  const json = e.UTF8ToString(e._d3_result_json(r));
+  if (!json) return undefined;
+  const skin = e._d3_result_skin_float_count(r);
+  return {
+    bones: JSON.parse(json),
+    skinJoints: copyFloats(e._d3_result_skin_joints(r), skin),
+    skinWeights: copyFloats(e._d3_result_skin_weights(r), skin),
+    boneMatrices: copyFloats(e._d3_result_matrices(r), e._d3_result_matrix_float_count(r)),
+    groundOffset: e._d3_result_ground_offset(r),
+  };
+}
+
+function onAnimated(job: number, r: number) {
+  const e = engine!;
+  try {
+    const status = e._d3_result_ok(r) as 0 | 1 | 3;
+    const json = e.UTF8ToString(e._d3_result_json(r));
+    const clip: AnimationClipData | undefined =
+      status === 1 && json ? { ...JSON.parse(json), data: copyFloats(e._d3_result_matrices(r), e._d3_result_matrix_float_count(r)) } : undefined;
+    post({ type: 'animation', job, status, ms: e._d3_result_ms(r), log: e.UTF8ToString(e._d3_result_log(r)), clip }, clip ? [clip.data.buffer] : []);
+  } finally {
+    e._d3_result_free(r);
+  }
+}
+
 function onTextured(id: number, r: number) {
   const e = engine!;
   try {
@@ -117,8 +161,11 @@ function onTextured(id: number, r: number) {
         hasRoughness: !!(flags & 2),
         hasOcclusion: !!(flags & 4),
         alpha: !!(flags & 8),
+        rig: rigOf(r),
+        rigError: e.UTF8ToString(e._d3_result_rig_error(r)) || undefined,
       };
       transfer.push(mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.edges.buffer, mesh.uvs.buffer);
+      if (mesh.rig) transfer.push(mesh.rig.skinJoints.buffer, mesh.rig.skinWeights.buffer, mesh.rig.boneMatrices.buffer);
       for (const image of [mesh.color, mesh.normal, mesh.orm]) if (image) transfer.push(image.data.buffer);
     }
     post({ type: 'texture', id, status: mesh ? 1 : status === 1 ? 0 : status, ms: e._d3_result_ms(r), log: e.UTF8ToString(e._d3_result_log(r)), mesh }, transfer);
@@ -225,6 +272,15 @@ self.onmessage = (event: MessageEvent<ToEngine>) => {
     case 'texture':
       engine?._d3_texture(message.id, message.maxAtlasSize);
       break;
+    case 'animate': {
+      if (!engine) break;
+      const lines = Object.entries(message.params).map(([k, v]) => `${k}=${v}`).join('\n');
+      const [type, params] = [engine.stringToNewUTF8(message.animationType), engine.stringToNewUTF8(lines)];
+      engine._d3_animate(message.id, message.job, type, params); // copied before returning
+      engine._free(type);
+      engine._free(params);
+      break;
+    }
   }
 };
 
@@ -241,8 +297,15 @@ async function start() {
   engine = (await createEngine()) as EngineModule;
   engine.onGenerated = onGenerated;
   engine.onTextured = onTextured;
+  engine.onAnimated = onAnimated;
+  for (const xml of rigTemplates) {
+    const ptr = engine.stringToNewUTF8(xml);
+    engine._d3_add_rig_template(ptr);
+    engine._free(ptr);
+  }
+  const animationTypes = JSON.parse(engine.UTF8ToString(engine._d3_animation_catalog())).types;
   markReady();
-  post({ type: 'ready', threads: navigator.hardwareConcurrency });
+  post({ type: 'ready', threads: navigator.hardwareConcurrency, animationTypes });
   pump();
 }
 

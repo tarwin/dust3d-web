@@ -2,6 +2,13 @@
 import { join } from 'node:path';
 import { engineAssets } from '../src/document/assets.ts';
 import { decodePng } from './png.ts';
+import { readdirSync, readFileSync } from 'node:fs';
+
+/** The rig templates the desktop app ships (application/resources/rig_*.xml). */
+export function rigTemplates(): string[] {
+  const dir = new URL('../vendor/dust3d/application/resources/', import.meta.url).pathname;
+  return readdirSync(dir).filter((f) => /^rig_.*\.xml$/.test(f)).map((f) => readFileSync(join(dir, f), 'utf8'));
+}
 
 export interface NodeResult {
   status: number;
@@ -29,6 +36,23 @@ export interface NodeTexture {
   emissive: NodeImage;
   materialFlags: number;
   log: string;
+  /** rigged models: bones, per-corner joints/weights (4 each), matrices per bone (rest world, inverse bind) */
+  bones: { name: string; parent: string }[];
+  skinJoints: Float32Array;
+  skinWeights: Float32Array;
+  boneMatrices: Float32Array;
+  groundOffset: number;
+  rigError: string;
+}
+
+export interface NodeAnimation {
+  /** 1 ok, 3 stale, 0 failed */
+  status: number;
+  ms: number;
+  log: string;
+  header: { duration: number; loop: boolean; frames: number; rootMotion: string; events: unknown[] } | null;
+  /** per frame: time, then 16 floats per bone */
+  frames: Float32Array;
 }
 
 export interface NodeEngine {
@@ -37,6 +61,8 @@ export interface NodeEngine {
   texture(maxAtlasSize: number): Promise<NodeTexture>;
   /** Registers a document's images and imported models (decoding the PNGs). */
   loadAssets(assets: { name: string; data: Uint8Array }[]): void;
+  /** Animation `type` on the rig of the latest texture() (params: the animation's attributes). */
+  animate(type: string, params: Record<string, string>): Promise<NodeAnimation>;
   resetCache(): void;
   close(): void;
 }
@@ -81,11 +107,45 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
       emissive: image(ptr, 3),
       materialFlags: engine._d3_result_material_flags(ptr),
       log: engine.UTF8ToString(engine._d3_result_log(ptr)),
+      ...rigOf(ptr),
     };
     engine._d3_result_free(ptr);
     pendingTextures.get(id)!(r);
     pendingTextures.delete(id);
   };
+  const floats = (ptr: number, count: number) => engine.HEAPF32.slice(ptr >>> 2, (ptr >>> 2) + count);
+  function rigOf(ptr: number) {
+    const json = engine.UTF8ToString(engine._d3_result_json(ptr));
+    const skinCount = engine._d3_result_skin_float_count(ptr);
+    return {
+      bones: json ? JSON.parse(json) : [],
+      skinJoints: floats(engine._d3_result_skin_joints(ptr), skinCount),
+      skinWeights: floats(engine._d3_result_skin_weights(ptr), skinCount),
+      boneMatrices: floats(engine._d3_result_matrices(ptr), engine._d3_result_matrix_float_count(ptr)),
+      groundOffset: engine._d3_result_ground_offset(ptr),
+      rigError: engine.UTF8ToString(engine._d3_result_rig_error(ptr)),
+    };
+  }
+  const pendingAnimations = new Map<number, (r: NodeAnimation) => void>();
+  engine.onAnimated = (job: number, ptr: number) => {
+    const json = engine.UTF8ToString(engine._d3_result_json(ptr));
+    const r: NodeAnimation = {
+      status: engine._d3_result_ok(ptr),
+      ms: engine._d3_result_ms(ptr),
+      log: engine.UTF8ToString(engine._d3_result_log(ptr)),
+      header: json ? JSON.parse(json) : null,
+      frames: floats(engine._d3_result_matrices(ptr), engine._d3_result_matrix_float_count(ptr)),
+    };
+    engine._d3_result_free(ptr);
+    pendingAnimations.get(job)!(r);
+    pendingAnimations.delete(job);
+  };
+  for (const xml of rigTemplates()) {
+    const ptr = engine.stringToNewUTF8(xml);
+    engine._d3_add_rig_template(ptr);
+    engine._free(ptr);
+  }
+  let nextJob = 1;
   // Emscripten unrefs its pthread workers under Node; keep the loop alive meanwhile.
   const keepAlive = setInterval(() => {}, 1000);
   let nextId = 1;
@@ -132,6 +192,16 @@ export async function loadNodeEngine(): Promise<NodeEngine> {
         engine._free(rgba);
         engine._free(idPtr);
       }
+    },
+    animate(type, params) {
+      const job = nextJob++;
+      const p = new Promise<NodeAnimation>((resolve) => pendingAnimations.set(job, resolve));
+      const lines = Object.entries(params).map(([k, v]) => `${k}=${v}`).join('\n');
+      const [typePtr, paramsPtr] = [engine.stringToNewUTF8(type), engine.stringToNewUTF8(lines)];
+      engine._d3_animate(nextId - 1, job, typePtr, paramsPtr);
+      engine._free(typePtr);
+      engine._free(paramsPtr);
+      return p;
     },
     resetCache: () => engine._d3_reset_cache(),
     close: () => clearInterval(keepAlive),

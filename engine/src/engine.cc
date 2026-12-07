@@ -24,6 +24,7 @@
 #include <dust3d/base/snapshot_xml.h>
 #include <dust3d/mesh/mesh_generator.h>
 
+#include "rig.h"
 #include "texture.h"
 
 #include <atomic>
@@ -62,6 +63,14 @@ TextureInput g_textureInput;
 // One texture job at a time (they are heavy); held only by texture threads.
 std::mutex g_textureMutex;
 
+// The latest rig (from the latest texture job of a rigged model), for animation jobs.
+struct RigState {
+    int requestId = 0;
+    std::shared_ptr<const engine::RigOutput> rig;
+};
+std::mutex g_rigMutex; // short holds only
+RigState g_rig;
+
 // Flat, render-ready buffers. Layout is read from JS through the accessors below.
 struct Result {
     int ok = 0;
@@ -77,7 +86,84 @@ struct Result {
     std::vector<float> uvs; // uv per corner
     engine::TextureImage color, normal, orm, emissive;
     int materialFlags = 0; // 1 metalness, 2 roughness, 4 occlusion (in orm), 8 alpha
+    // Rigged models only (texture results):
+    std::vector<float> skinJoints; // 4 bone indices per corner
+    std::vector<float> skinWeights; // 4 weights per corner
+    // Bones: JSON [{"name","parent"}...]; per bone 16 rest-world then 16 inverse-bind
+    // floats (column-major, as Three.js). Animations: JSON header, then per frame the
+    // time and 16 world-matrix floats per bone, in the header's bone order.
+    std::string json;
+    std::vector<float> matrices;
+    float groundOffset = 0;
+    std::string rigError;
 };
+
+std::string jsonString(const std::string& s)
+{
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\')
+            out += '\\';
+        if ((unsigned char)c < 0x20)
+            continue;
+        out += c;
+    }
+    return out + "\"";
+}
+
+void appendMatrix(std::vector<float>& out, const dust3d::Matrix4x4& m)
+{
+    const double* d = m.constData();
+    for (int i = 0; i < 16; ++i)
+        out.push_back((float)d[i]);
+}
+
+void buildRigResult(const dust3d::Object& object, const engine::RigOutput& rig, Result& result)
+{
+    std::map<std::string, int> index;
+    result.json = "[";
+    for (size_t i = 0; i < rig.rig.bones.size(); ++i) {
+        const auto& bone = rig.rig.bones[i];
+        index[bone.name] = (int)i;
+        result.json += (i ? "," : "") + std::string("{\"name\":") + jsonString(bone.name) + ",\"parent\":" + jsonString(bone.parent) + "}";
+        auto world = rig.restWorld.find(bone.name);
+        auto inverse = rig.inverseBind.find(bone.name);
+        appendMatrix(result.matrices, world == rig.restWorld.end() ? dust3d::Matrix4x4() : world->second);
+        appendMatrix(result.matrices, inverse == rig.inverseBind.end() ? dust3d::Matrix4x4() : inverse->second);
+    }
+    result.json += "]";
+    result.groundOffset = rig.groundOffset;
+
+    // Per corner, as buildResult lays the corners out.
+    const std::vector<std::pair<std::string, float>>* influences[4] = { &object.vertexBone1, &object.vertexBone2, &object.vertexBone3, &object.vertexBone4 };
+    result.skinJoints.reserve(object.triangles.size() * 12);
+    result.skinWeights.reserve(object.triangles.size() * 12);
+    for (const auto& triangle : object.triangles) {
+        for (size_t j = 0; j < 3; ++j) {
+            const size_t v = triangle[j];
+            float joints[4] = { 0, 0, 0, 0 }, weights[4] = { 0, 0, 0, 0 }, total = 0;
+            for (int k = 0; k < 4; ++k) {
+                if (v >= influences[k]->size())
+                    continue;
+                const auto& influence = (*influences[k])[v];
+                auto it = index.find(influence.first);
+                if (influence.first.empty() || it == index.end() || influence.second <= 0)
+                    continue;
+                joints[k] = (float)it->second;
+                weights[k] = influence.second;
+                total += influence.second;
+            }
+            if (total <= 0) { // unbound: follow the root
+                weights[0] = 1;
+                total = 1;
+            }
+            for (int k = 0; k < 4; ++k) {
+                result.skinJoints.push_back(joints[k]);
+                result.skinWeights.push_back(weights[k] / total);
+            }
+        }
+    }
+}
 
 void buildResult(dust3d::Object& object, Result& result)
 {
@@ -206,6 +292,13 @@ void texture(int requestId, int maxAtlasSize)
             try {
                 auto output = engine::generateTexture(*input.object, *input.snapshot, maxAtlasSize);
                 if (output && output->object) {
+                    // Rig the UV-mapped object, as the desktop does (Document::generateRig).
+                    auto rigged = engine::rig(*output->object, *input.snapshot, result->rigError);
+                    if (rigged) {
+                        buildRigResult(*output->object, *rigged, *result);
+                        std::lock_guard<std::mutex> rigLock(g_rigMutex);
+                        g_rig = { requestId, std::shared_ptr<const engine::RigOutput>(std::move(rigged)) };
+                    }
                     buildResult(*output->object, *result);
                     result->color = std::move(output->color);
                     result->normal = std::move(output->normal);
@@ -226,9 +319,96 @@ void texture(int requestId, int maxAtlasSize)
     MAIN_THREAD_ASYNC_EM_ASM({ Module.onTextured($0, $1); }, requestId, result);
 }
 
+void animate(int requestId, int jobId, std::string type, std::string params)
+{
+    RigState state;
+    {
+        std::lock_guard<std::mutex> lock(g_rigMutex);
+        state = g_rig;
+    }
+    auto* result = new Result;
+    const auto start = std::chrono::steady_clock::now();
+    if (state.requestId != requestId || !state.rig) {
+        result->ok = 3; // the rig asked for has been replaced (or there is none)
+    } else {
+        try {
+            // As ExportAnimationWorker::process: parameters are the animation's attributes.
+            dust3d::AnimationParams parameters;
+            size_t at = 0;
+            while (at < params.size()) { // "name=value\n" lines
+                size_t end = params.find('\n', at);
+                if (end == std::string::npos)
+                    end = params.size();
+                size_t eq = params.find('=', at);
+                if (eq != std::string::npos && eq < end)
+                    parameters.values[params.substr(at, eq - at)] = params.substr(eq + 1, end - eq - 1);
+                at = end + 1;
+            }
+            dust3d::RigAnimationClip clip;
+            if (dust3d::AnimationGenerator::generate(state.rig->rig, state.rig->inverseBind, clip, type, parameters)) {
+                const auto& bones = state.rig->rig.bones;
+                result->json = "{\"duration\":" + std::to_string(clip.durationSeconds) + ",\"loop\":" + (clip.loop ? "true" : "false")
+                    + ",\"frames\":" + std::to_string(clip.frames.size()) + ",\"rootMotion\":" + jsonString(clip.rootMotion)
+                    + ",\"movementSpeed\":" + std::to_string(clip.movementSpeed)
+                    + ",\"movementDirection\":[" + std::to_string(clip.movementDirectionX) + "," + std::to_string(clip.movementDirectionZ) + "]"
+                    + ",\"events\":[";
+                for (size_t i = 0; i < clip.events.size(); ++i)
+                    result->json += (i ? "," : "") + std::string("{\"name\":") + jsonString(clip.events[i].name) + ",\"time\":" + std::to_string(clip.events[i].time) + ",\"bone\":" + jsonString(clip.events[i].bone) + "}";
+                result->json += "]}";
+                result->matrices.reserve(clip.frames.size() * (1 + bones.size() * 16));
+                for (const auto& frame : clip.frames) {
+                    result->matrices.push_back(frame.time);
+                    for (const auto& bone : bones) {
+                        auto it = frame.boneWorldTransforms.find(bone.name);
+                        appendMatrix(result->matrices, it == frame.boneWorldTransforms.end() ? dust3d::Matrix4x4() : it->second);
+                    }
+                }
+                result->ok = 1;
+            } else {
+                result->log = "the animation generator does not support " + type + " on this rig";
+            }
+        } catch (const std::exception& e) {
+            result->log = e.what();
+        } catch (...) {
+            result->log = "unknown exception";
+        }
+    }
+    result->milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    MAIN_THREAD_ASYNC_EM_ASM({ Module.onAnimated($0, $1); }, jobId, result);
+}
+
 } // namespace
 
 extern "C" {
+
+// A rig template's XML (application/resources/rig_*.xml). Returns 0 if unusable.
+EMSCRIPTEN_KEEPALIVE int d3_add_rig_template(const char* xml)
+{
+    return engine::addRigTemplate(xml) ? 1 : 0;
+}
+
+// The animation types and their parameters, as JSON (see rig.h).
+EMSCRIPTEN_KEEPALIVE const char* d3_animation_catalog()
+{
+    return engine::animationCatalogJson().c_str();
+}
+
+// Generates animation `type` with `params` ("name=value" lines: the animation's
+// attributes but id, name and type) on the rig of texture job `requestId`, on its own
+// thread; Module.onAnimated(jobId, resultPtr) follows (status 3: that rig is gone).
+EMSCRIPTEN_KEEPALIVE void d3_animate(int requestId, int jobId, const char* type, const char* params)
+{
+    std::thread(animate, requestId, jobId, std::string(type), std::string(params)).detach();
+}
+
+EMSCRIPTEN_KEEPALIVE uint32_t d3_result_skin_float_count(Result* r) { return (uint32_t)r->skinJoints.size(); }
+EMSCRIPTEN_KEEPALIVE float* d3_result_skin_joints(Result* r) { return r->skinJoints.data(); }
+EMSCRIPTEN_KEEPALIVE float* d3_result_skin_weights(Result* r) { return r->skinWeights.data(); }
+EMSCRIPTEN_KEEPALIVE const char* d3_result_json(Result* r) { return r->json.c_str(); }
+EMSCRIPTEN_KEEPALIVE uint32_t d3_result_matrix_float_count(Result* r) { return (uint32_t)r->matrices.size(); }
+EMSCRIPTEN_KEEPALIVE float* d3_result_matrices(Result* r) { return r->matrices.data(); }
+EMSCRIPTEN_KEEPALIVE float d3_result_ground_offset(Result* r) { return r->groundOffset; }
+EMSCRIPTEN_KEEPALIVE const char* d3_result_rig_error(Result* r) { return r->rigError.c_str(); }
 
 // UV-unwraps and textures the mesh of generation `requestId` on its own thread, if
 // that is still the latest generation; Module.onTextured(requestId, resultPtr) follows

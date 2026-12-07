@@ -57,11 +57,14 @@ configure_file(${APP_SOURCES}/uv_map_generator.h ${CMAKE_BINARY_DIR}/app/uv_map_
 # And its .glb reader, for imported models.
 configure_file(${APP_SOURCES}/glb_reader.cc ${CMAKE_BINARY_DIR}/app/glb_reader.cc COPYONLY)
 configure_file(${APP_SOURCES}/glb_reader.h ${CMAKE_BINARY_DIR}/app/glb_reader.h COPYONLY)
+# And the animation parameter table (labels, ranges) the desktop's animation panel uses.
+configure_file(${APP_SOURCES}/animation_parameter_table.h ${CMAKE_BINARY_DIR}/app/animation_parameter_table.h COPYONLY)
 add_library(dust3d_texture STATIC
   ${CMAKE_BINARY_DIR}/app/uv_map_generator.cc
   ${CMAKE_BINARY_DIR}/app/glb_reader.cc
   src/texture.cc
-  src/imported.cc)
+  src/imported.cc
+  src/rig.cc)
 target_include_directories(dust3d_texture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/qtshim ${CMAKE_BINARY_DIR}/app
   ${DUST3D_ROOT}/application/third_party/json)
 target_link_libraries(dust3d_texture PUBLIC dust3d_core)

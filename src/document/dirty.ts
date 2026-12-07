@@ -36,8 +36,9 @@ function signatures(s: Snapshot): Signatures {
   const components = new Map<string, string>();
   for (const [id, component] of s.components) components.set(id, publicAttrs(component));
   return {
-    // Origin moves every node; anything else on the canvas (rig type, ...) is cheap to redo too.
-    canvas: publicAttrs(s.canvas),
+    // The origin moves every node. It is all the mesh generator reads from the canvas:
+    // the rig type and texture settings apply after generation (texture/rig jobs).
+    canvas: `${s.canvas.originX}\u0002${s.canvas.originY}\u0002${s.canvas.originZ}`,
     root: s.rootComponent.children ?? '',
     parts,
     components,

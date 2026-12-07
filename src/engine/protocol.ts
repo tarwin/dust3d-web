@@ -5,8 +5,10 @@ export type ToEngine =
   | { type: 'setSmoothShadingAngle'; degrees: number }
   /** A document's .ds3 assets (imported models, images); replaces the previous set. */
   | { type: 'setAssets'; assets: { name: string; data: Uint8Array }[] }
-  /** Texture the mesh of generation `id`, if it is still the latest. */
-  | { type: 'texture'; id: number; maxAtlasSize: number };
+  /** Texture the mesh of generation `id`, if it is still the latest (and rig it, if the document has a rig type). */
+  | { type: 'texture'; id: number; maxAtlasSize: number }
+  /** Generate an animation on the rig of texture job `id`. */
+  | { type: 'animate'; id: number; job: number; animationType: string; params: Record<string, string> };
 
 export interface MeshBuffers {
   /** xyz per triangle corner (unindexed) */
@@ -25,6 +27,49 @@ export interface RgbaImage {
   data: Uint8ClampedArray<ArrayBuffer>;
 }
 
+export interface RigData {
+  bones: { name: string; parent: string }[];
+  /** 4 bone indices per triangle corner */
+  skinJoints: Float32Array;
+  /** 4 weights per triangle corner (summing to 1) */
+  skinWeights: Float32Array;
+  /** per bone: 16 rest-world then 16 inverse-bind floats, column-major */
+  boneMatrices: Float32Array;
+  /** the rigged mesh and bones are this much higher than the plain mesh (stood on y = 0) */
+  groundOffset: number;
+}
+
+export interface AnimationParameter {
+  name: string;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  default: number;
+}
+
+export interface AnimationTypeInfo {
+  rig: string;
+  /** a legacy name, kept for old documents; not offered for new animations */
+  alias: boolean;
+  duration: number;
+  samples: number;
+  loop: boolean;
+  parameters: AnimationParameter[];
+}
+
+export interface AnimationClipData {
+  duration: number;
+  loop: boolean;
+  frames: number;
+  rootMotion: string;
+  movementSpeed: number;
+  movementDirection: [number, number];
+  events: { name: string; time: number; bone: string }[];
+  /** per frame: time, then 16 world-matrix floats per bone (the rig's bone order) */
+  data: Float32Array;
+}
+
 export interface TexturedMesh extends MeshBuffers {
   /** uv per triangle corner */
   uvs: Float32Array;
@@ -37,10 +82,14 @@ export interface TexturedMesh extends MeshBuffers {
   hasOcclusion: boolean;
   /** some part asks for transparency */
   alpha: boolean;
+  rig?: RigData;
+  /** why a rigged document did not rig */
+  rigError?: string;
 }
 
 export type FromEngine =
-  | { type: 'ready'; threads: number }
+  | { type: 'ready'; threads: number; animationTypes: Record<string, AnimationTypeInfo> }
+  | { type: 'animation'; job: number; status: 0 | 1 | 3; ms: number; log: string; clip?: AnimationClipData }
   | {
       type: 'result';
       id: number;

@@ -22,6 +22,8 @@ page (main.ts, viewer.ts)          ── snapshot XML ──▶  engine worker 
 | `src/document/assets.ts` | The .ds3 assets the engine needs: imported models (.glb) and images |
 | `engine/` | CMake build of the upstream core and `engine.cc` (the WASM API) |
 | `engine/src/texture.cc`, `imported.cc` | Texturing and imported models: the desktop app's `uv_map_generator.cc` and `glb_reader.cc`, compiled unmodified |
+| `engine/src/rig.cc` | Rig templates, rigging (after texturing, as the desktop does) and the animation catalog |
+| `src/editor/rig-panel.ts` | Rig type, bone of the selected edges, animations and their parameters |
 | `engine/qtshim/` | Header-only stand-in for the bit of Qt those two files use (`QImage`, `QPainter`, `QColor`, …) |
 
 ## Setup
@@ -37,6 +39,7 @@ npm run test:snapshot    # XML and .ds3 round trips are lossless
 npm run test:models      # every test model generates (Node build of the engine)
 npm run test:incremental # edits regenerated from the cache match a cold rebuild
 npm run test:textures    # every test model UV-maps and textures (--png DIR writes the atlases)
+npm run test:rig         # every rigged test model rigs and plays all its animations
 ```
 
 Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the desktop app).
@@ -62,6 +65,13 @@ Press <kbd>?</kbd> in the app for keyboard and mouse controls (they follow the d
   `createImageBitmap` in the worker) and registers the pixels, and `QImage::fromData` looks
   them up by their encoded bytes. Texturing runs on its own pthread once edits pause; the
   vertex-coloured mesh shows meanwhile.
+- **Rigging and animation are the core's.** After texturing, the engine rigs the UV-mapped
+  object when the canvas names a `rigType` (`RigGenerator`, with the templates from
+  `application/resources/rig_*.xml`), and generates clips with `AnimationGenerator`. The
+  parameter ranges come from the desktop's `animation_parameter_table.h`. The viewer builds a
+  Three.js skeleton from the rest-world and inverse-bind matrices, and clips from per-frame
+  bone world matrices. Rigging stands the model on y = 0; the preview offsets it back so it
+  doesn't jump, and the .glb export keeps it grounded, as the desktop's does.
 - **Upstream is untouched.** Portability fixes live in `engine/CMakeLists.txt` (a force-included
   `<iterator>`, and `engine/src/quiet_debug.h` to silence the core's `std::cout` logging;
   `-DDUST3D_LOG=ON` brings it back).

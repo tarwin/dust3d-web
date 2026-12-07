@@ -409,6 +409,40 @@ export class EditorDocument {
     this.touch();
   }
 
+  /** Canvas settings (rigType, headHasEyelids, textureSize, ...); undefined removes. */
+  setCanvasAttributes(attrs: Record<string, string | undefined>) {
+    assign(this.snapshot.canvas, attrs);
+    this.touch();
+  }
+
+  setEdgeAttributes(edgeIds: Iterable<string>, attrs: Record<string, string | undefined>) {
+    for (const id of edgeIds) {
+      const edge = this.snapshot.edges.get(id);
+      if (edge) assign(edge, attrs);
+    }
+    this.touch();
+  }
+
+  /** Adds an animation (the desktop starts one with its type's defaults unset). Returns its id. */
+  addAnimation(type: string, name: string, attrs: Record<string, string> = {}): string {
+    const id = newId();
+    this.snapshot.animations.set(id, { ...attrs, id, name, type });
+    this.touch();
+    return id;
+  }
+
+  setAnimationAttributes(id: string, attrs: Record<string, string | undefined>) {
+    const animation = this.snapshot.animations.get(id);
+    if (!animation) return;
+    assign(animation, attrs);
+    animation.id = id;
+    this.touch();
+  }
+
+  removeAnimation(id: string) {
+    if (this.snapshot.animations.delete(id)) this.touch();
+  }
+
   setComponentAttributes(componentIds: Iterable<string>, attrs: Record<string, string | undefined>) {
     for (const id of componentIds) {
       const component = this.snapshot.components.get(id);
@@ -559,5 +593,12 @@ export class EditorDocument {
   private relinkCutFace(oldPartId: string, newPartId: string) {
     for (const [, part] of this.snapshot.parts) if (part.cutFace === oldPartId) part.cutFace = newPartId;
     for (const [, node] of this.snapshot.nodes) if (node.cutFace === oldPartId) node.cutFace = newPartId;
+  }
+}
+
+function assign(target: Record<string, string>, attrs: Record<string, string | undefined>) {
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined) delete target[k];
+    else target[k] = v;
   }
 }
