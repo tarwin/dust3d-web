@@ -1,6 +1,6 @@
 {
   "name": "dust3d-web-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server that lets AI agents (Claude Code and others) build, check and export 3D models in Dust3D Web, the browser build of Dust3D",
   "keywords": ["mcp", "model-context-protocol", "dust3d", "3d", "modeling", "rigging", "gltf", "claude"],
   "license": "MIT",

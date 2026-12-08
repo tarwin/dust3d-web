@@ -9,7 +9,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -254,30 +254,51 @@ async function prepareSpec(spec: JsonObject, from: string): Promise<{ spec: Json
 
 /** Reads the image/import files under `value` (rewriting their paths to absolute ones). */
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
-const FILE_TYPES: Record<string, string[]> = { image: ['.png', '.jpg', '.jpeg'], import: ['.glb'], extends: ['.json'] };
+const FILE_TYPES: Record<string, string[]> = { image: ['.png', '.jpg', '.jpeg'], import: ['.glb'], extends: ['.json'], document: ['.ds3'] };
+
+/** Whether a file's first bytes match its kind (a renamed file of another type is refused). */
+function looksLike(kind: string, head: Buffer): boolean {
+  const starts = (bytes: number[], at = 0) => bytes.every((b, i) => head[at + i] === b);
+  if (kind === 'image') return starts([0x89, 0x50, 0x4e, 0x47]) || starts([0xff, 0xd8, 0xff]);
+  if (kind === 'import') return head.subarray(0, 4).toString('latin1') === 'glTF';
+  if (kind === 'document') return head.subarray(2, 8).toString('latin1') === 'DUST3D';
+  return true; // extends: parsed as JSON when read
+}
 
 /**
  * A file a spec names, checked before it is read: the right type, and inside the
  * working folder or the spec's own folder (a spec from elsewhere must not be able to
  * send, say, ~/.ssh keys to the page).
  */
-async function checkedPath(kind: string, path: string, from: string, roots: string[]): Promise<string> {
+async function checkedPath(kind: string, path: string, from: string, roots?: string[]): Promise<string> {
   const full = abs(path, from);
-  const ext = extname(full).toLowerCase();
-  if (!FILE_TYPES[kind].includes(ext)) throw new Error(`${kind} must be a ${FILE_TYPES[kind].join(' or ')} file: ${full}`);
+  const types = FILE_TYPES[kind];
+  if (!types.includes(extname(full).toLowerCase())) throw new Error(`${kind} must be a ${types.join(' or ')} file: ${full}`);
   let real: string;
   try {
     real = await realpath(full);
   } catch {
     throw new Error(`${kind} file not found: ${full}`);
   }
-  const inside = (await Promise.all(roots.map((r) => realpath(r).catch(() => r)))).some((root) => {
-    const rel = relative(root, real);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-  });
-  if (!inside) throw new Error(`${kind} file ${full} is outside the working folder (${cwd()}) and the spec's folder; copy it there first`);
+  // the file itself, not a link's name, must be of the right type
+  if (!types.includes(extname(real).toLowerCase())) throw new Error(`${kind} file ${full} links to ${real}, which is not a ${types.join(' or ')} file`);
+  if (roots) {
+    const inside = (await Promise.all(roots.map((r) => realpath(r).catch(() => r)))).some((root) => {
+      const rel = relative(root, real);
+      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    });
+    if (!inside) throw new Error(`${kind} file ${full} is outside the working folder (${cwd()}) and the spec's folder; copy it there first`);
+  }
   const info = await stat(real);
   if (!info.isFile() || info.size > MAX_FILE_BYTES) throw new Error(`${kind} file ${full} is not a file under ${MAX_FILE_BYTES / 1024 / 1024} MB`);
+  const handle = await open(real, 'r');
+  try {
+    const head = Buffer.alloc(16);
+    await handle.read(head, 0, 16, 0);
+    if (!looksLike(kind, head)) throw new Error(`${kind} file ${full} is not really a ${types.join(' or ')} file`);
+  } finally {
+    await handle.close();
+  }
   return real;
 }
 
@@ -559,8 +580,8 @@ server.registerTool(
   },
   async ({ path, force: f }) =>
     safe(async () => {
-      const full = abs(path);
-      if (extname(full).toLowerCase() !== '.ds3') return textResult('path must be a .ds3 file', true);
+      // anywhere on disk (the agent names it), but a real .ds3 file
+      const full = await checkedPath('document', path, cwd());
       const data = (await readFile(full)).toString('base64');
       return call('open_file', { name: full.split(/[\\/]/).pop(), data, force: f });
     }),
