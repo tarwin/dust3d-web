@@ -76,6 +76,17 @@ const statusText = computed(() => {
         <span class="agent-example-open">Open the example ↗</span>
       </span>
     </a>
+    <a class="agent-example" href="/examples/chess/index.html" target="_blank" rel="noopener">
+      <img src="/examples/chess/preview.jpg" alt="A low-poly chess set on a wooden board in a meadow: bears as kings, swans as queens, owls as bishops, a stag and a moose as knights, an elephant and a rhino as rooks, rabbits and mice as pawns" width="560" height="323" loading="lazy" style="object-position: 50% 45%" />
+      <span class="agent-example-text">
+        <strong>Menagerie Chess</strong>
+        <span>
+          Twelve animal chess pieces, a light and a dark set, in a playable game with a computer opponent. Every piece
+          was modelled in Dust3D Web through the MCP server and exported as .glb.
+        </span>
+        <span class="agent-example-open">Open the example ↗</span>
+      </span>
+    </a>
 
     <h3>Good to know</h3>
     <ul>

@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Menagerie Chess</title>
+<meta name="claude:search" content="A 3D chess game where every piece is a low-poly animal: bears as kings, swans as queens, owls as bishops, a stag and a moose as knights, an elephant and a rhino carrying towers as rooks, rabbits and mice as pawns. Play against a computer opponent at three strengths or with a friend on one screen, on a wooden board in a meadow. Full rules with castling, en passant, promotion and undo.">
+
+<style>
+  :root {
+    --ink: #2b2620;
+    --paper: #f6efe1;
+    --moss: #6f8a4f;
+    --ember: #b5432f;
+    --gold: #d6aa3e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1d2a26; font-family: ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif; color: var(--ink); }
+  canvas { display: block; }
+  #hud { position: fixed; inset: 16px 16px auto 16px; display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; pointer-events: none; }
+  .card { pointer-events: auto; background: color-mix(in srgb, var(--paper) 94%, transparent); border-radius: 14px; padding: 12px 14px; box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
+  h1 { font-size: 20px; margin: 0 0 2px; letter-spacing: .02em; }
+  .sub { font-size: 12px; opacity: .7; margin: 0 0 10px; }
+  #status { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink); flex: none; }
+  .dot.w { background: #f3efe6; } .dot.b { background: #26201e; }
+  #thinking { font-size: 12px; opacity: .7; min-height: 16px; margin-top: 2px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  button, select { font: inherit; font-size: 13px; border: 2px solid var(--ink); background: #fffaf0; color: var(--ink); border-radius: 9px; padding: 5px 10px; cursor: pointer; }
+  button:hover { background: #fff2cf; }
+  button:disabled { opacity: .4; cursor: default; }
+  #legend { font-size: 12.5px; max-width: 260px; }
+  #legend table { border-collapse: collapse; width: 100%; }
+  #legend td { padding: 2px 4px; }
+  #legend th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; opacity: .6; padding: 0 4px 4px; }
+  #legend .role { font-weight: 700; }
+  #legend summary { cursor: pointer; font-weight: 700; }
+  #moves { font-size: 12px; max-height: 120px; overflow: auto; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--paper); font-size: 12px; padding: 4px 8px; border-radius: 6px; transform: translate(12px, 12px); display: none; white-space: nowrap; }
+  #promo, #banner { position: fixed; inset: 0; display: none; place-items: center; background: rgb(0 0 0 / .35); }
+  #promo.show, #banner.show { display: grid; }
+  #promo .card, #banner .card { text-align: center; padding: 20px 24px; }
+  #promo .row { justify-content: center; }
+  #promo button { min-width: 92px; padding: 8px 10px; }
+  #banner h2 { margin: 0 0 6px; font-size: 26px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: var(--paper); font-size: 18px; }
+</style>
+</head>
+<body>
+<div id="loading">Waking the animals…</div>
+<div id="hud">
+  <div class="card">
+    <h1>Menagerie Chess</h1>
+    <p class="sub">Low-poly animals modelled in Dust3D</p>
+    <div id="status"><span class="dot w"></span><span id="statusText">Light to move</span></div>
+    <div id="thinking"></div>
+    <div class="row">
+      <select id="mode" title="Who plays">
+        <option value="ai-b">You: Light · AI: Dark</option>
+        <option value="ai-w">You: Dark · AI: Light</option>
+        <option value="pvp">Two players</option>
+      </select>
+      <select id="level" title="AI strength">
+        <option value="2">Easy</option>
+        <option value="3" selected>Normal</option>
+        <option value="4">Hard</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="new">New game</button>
+      <button id="undo">Undo</button>
+      <button id="flip">Flip view</button>
+    </div>
+    <div id="moves"></div>
+  </div>
+  <div class="card" id="legend">
+    <details open>
+      <summary>Who's who</summary>
+      <table>
+        <tr><th></th><th>Light</th><th>Dark</th></tr>
+        <tr><td class="role">King</td><td>Polar bear</td><td>Black bear</td></tr>
+        <tr><td class="role">Queen</td><td>Swan</td><td>Black swan</td></tr>
+        <tr><td class="role">Bishop</td><td>Barn owl</td><td>Horned owl</td></tr>
+        <tr><td class="role">Knight</td><td>Stag</td><td>Moose</td></tr>
+        <tr><td class="role">Rook</td><td>Elephant</td><td>Rhino</td></tr>
+        <tr><td class="role">Pawn</td><td>Rabbit</td><td>Mouse</td></tr>
+      </table>
+    </details>
+  </div>
+</div>
+<div id="tip"></div>
+<div id="promo"><div class="card"><strong>Promote your pawn to…</strong><div class="row" id="promoRow"></div></div></div>
+<div id="banner"><div class="card"><h2 id="bannerTitle"></h2><div id="bannerText"></div><div class="row" style="justify-content:center"><button id="again">Play again</button><button id="close">Look at the board</button></div></div></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as Chess from './chess.js';
+
+const ANIMAL = {
+  w: { k: 'Polar bear', q: 'Swan', b: 'Barn owl', n: 'Stag', r: 'Elephant', p: 'Rabbit' },
+  b: { k: 'Black bear', q: 'Black swan', b: 'Horned owl', n: 'Moose', r: 'Rhino', p: 'Mouse' },
+};
+const ROLE = { k: 'King', q: 'Queen', b: 'Bishop', n: 'Knight', r: 'Rook', p: 'Pawn' };
+const FILE_OF_TYPE = { k: 'king', q: 'queen', b: 'bishop', n: 'knight', r: 'rook', p: 'pawn' };
+// scale per role so heights rank pawn < rook < knight < bishop < queen < king
+const SCALE = { p: 1.0, r: 1.02, n: 0.92, b: 0.93, q: 1.12, k: 1.06 };
+const UNIT = 1.22; // model units to board units (a square is 1)
+
+// ---------- scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9fc3c9');
+scene.fog = new THREE.Fog('#9fc3c9', 18, 40);
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 100);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 0);
+controls.enableDamping = true;
+controls.minDistance = 6;
+controls.maxDistance = 20;
+controls.maxPolarAngle = Math.PI * 0.44;
+controls.enablePan = false;
+
+scene.add(new THREE.HemisphereLight('#fff6e0', '#3f5a3a', 1.3));
+const sun = new THREE.DirectionalLight('#fff1d6', 2.4);
+sun.position.set(-6, 12, 5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 30 });
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+// ground: a low-poly meadow island
+{
+  const geo = new THREE.CylinderGeometry(13, 14, 1, 9, 1);
+  const mat = new THREE.MeshStandardMaterial({ color: '#7fa35a', flatShading: true, roughness: 1 });
+  const ground = new THREE.Mesh(geo, mat);
+  ground.position.y = -0.85;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const rng = mulberry(7);
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#9a978d', flatShading: true });
+  const treeMat = new THREE.MeshStandardMaterial({ color: '#4f7a3c', flatShading: true });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4a32', flatShading: true });
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * Math.PI * 2, r = 7.2 + rng() * 5;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (rng() < 0.55) {
+      const t = new THREE.Group();
+      const h = 1 + rng() * 1.4;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, h * 0.4, 5), trunkMat);
+      trunk.position.y = h * 0.2;
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.45 + rng() * 0.3, h, 6), treeMat);
+      crown.position.y = h * 0.4 + h * 0.5;
+      t.add(trunk, crown);
+      t.position.set(x, -0.35, z);
+      t.traverse((o) => { o.castShadow = true; });
+      scene.add(t);
+    } else {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2 + rng() * 0.35, 0), rockMat);
+      rock.position.set(x, -0.3, z);
+      rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+      rock.castShadow = true;
+      scene.add(rock);
+    }
+  }
+}
+
+// board
+const squareMeshes = [];
+const boardGroup = new THREE.Group();
+scene.add(boardGroup);
+{
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.5, 9.2), new THREE.MeshStandardMaterial({ color: '#7a5636', flatShading: true, roughness: 0.9 }));
+  frame.position.y = -0.27;
+  frame.receiveShadow = true;
+  frame.castShadow = true;
+  boardGroup.add(frame);
+  const light = new THREE.MeshStandardMaterial({ color: '#e8dfc6', roughness: 0.85 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#7d9a5c', roughness: 0.85 });
+  const geo = new THREE.BoxGeometry(1, 0.08, 1);
+  for (let sq = 0; sq < 64; sq++) {
+    const f = Chess.fileOf(sq), r = Chess.rankOf(sq);
+    const m = new THREE.Mesh(geo, (f + r) % 2 ? light : dark);
+    m.position.set(...squarePos(sq, -0.04));
+    m.receiveShadow = true;
+    m.userData.sq = sq;
+    boardGroup.add(m);
+    squareMeshes.push(m);
+  }
+  // file and rank labels
+  const labelMat = (text) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f6efe1';
+    g.font = 'bold 40px system-ui';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 32, 34);
+    return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true });
+  };
+  const plane = new THREE.PlaneGeometry(0.4, 0.4);
+  for (let i = 0; i < 8; i++) {
+    for (const side of [-1, 1]) {
+      const fl = new THREE.Mesh(plane, labelMat('abcdefgh'[i]));
+      fl.rotation.x = -Math.PI / 2;
+      if (side < 0) fl.rotation.z = Math.PI;
+      fl.position.set(i - 3.5, 0.005, side * 4.3);
+      boardGroup.add(fl);
+      const rl = new THREE.Mesh(plane, labelMat(String(i + 1)));
+      rl.rotation.x = -Math.PI / 2;
+      rl.position.set(side * 4.3, 0.005, 3.5 - i);
+      boardGroup.add(rl);
+    }
+  }
+}
+
+function squarePos(sq, y = 0) {
+  return [Chess.fileOf(sq) - 3.5, y, 3.5 - Chess.rankOf(sq)];
+}
+
+// highlights
+const markGroup = new THREE.Group();
+scene.add(markGroup);
+const markMat = {
+  select: new THREE.MeshBasicMaterial({ color: '#ffd34d', transparent: true, opacity: 0.55, depthWrite: false }),
+  last: new THREE.MeshBasicMaterial({ color: '#f2b84b', transparent: true, opacity: 0.3, depthWrite: false }),
+  check: new THREE.MeshBasicMaterial({ color: '#e0442f', transparent: true, opacity: 0.6, depthWrite: false }),
+  move: new THREE.MeshBasicMaterial({ color: '#2b2620', transparent: true, opacity: 0.35, depthWrite: false }),
+  capture: new THREE.MeshBasicMaterial({ color: '#c0392b', transparent: true, opacity: 0.7, depthWrite: false }),
+};
+const squarePlane = new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2);
+const dotGeo = new THREE.CircleGeometry(0.14, 12).rotateX(-Math.PI / 2);
+const ringGeo = new THREE.RingGeometry(0.36, 0.46, 16).rotateX(-Math.PI / 2);
+function mark(sq, kind) {
+  const geo = kind === 'move' ? dotGeo : kind === 'capture' ? ringGeo : squarePlane;
+  const m = new THREE.Mesh(geo, markMat[kind]);
+  m.position.set(...squarePos(sq, kind === 'last' ? 0.002 : 0.004));
+  m.userData.sq = sq;
+  markGroup.add(m);
+}
+
+// ---------- models ----------
+const loader = new GLTFLoader();
+const templates = {};
+async function loadModels() {
+  const jobs = [];
+  for (const c of ['w', 'b']) for (const t of Object.keys(FILE_OF_TYPE)) {
+    const name = `${FILE_OF_TYPE[t]}_${c === 'w' ? 'light' : 'dark'}`;
+    const packed = window.__MODELS__?.[name];
+    // Packed models are decoded here rather than fetched: some hosts block fetch() of data: URLs.
+    const load = packed
+      ? loader.parseAsync(Uint8Array.from(atob(packed.slice(packed.indexOf(',') + 1)), (ch) => ch.charCodeAt(0)).buffer, '')
+      : loader.loadAsync(`models/${name}.glb`);
+    jobs.push(load.then((gltf) => {
+      const root = gltf.scene;
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = true;
+        o.receiveShadow = true;
+        const mat = o.material.clone();
+        mat.flatShading = true;
+        mat.roughness = 0.75;
+        mat.metalness = 0;
+        if (mat.map) { mat.map.colorSpace = THREE.SRGBColorSpace; mat.map.anisotropy = 4; }
+        mat.needsUpdate = true;
+        o.material = mat;
+      });
+      templates[c + t] = root;
+    }));
+  }
+  await Promise.all(jobs);
+}
+
+function makePiece(p) {
+  const obj = templates[p.c + p.t].clone(true);
+  const s = UNIT * SCALE[p.t];
+  obj.scale.setScalar(s);
+  // models face +Z; every animal faces whoever is looking at the board
+  obj.rotation.y = facing;
+  obj.userData.piece = p;
+  obj.traverse((o) => { o.userData.owner = obj; });
+  return obj;
+}
+
+// ---------- game state ----------
+let game = Chess.newGame();
+let pieces = new Map(); // sq -> Object3D
+let captured = { w: [], b: [] }; // pieces lost by colour
+const capturedGroup = new THREE.Group();
+scene.add(capturedGroup);
+let selected = -1;
+let legal = [];
+let lastMove = null;
+let busy = false;
+let over = null;
+let viewSide = 'w';
+let facing = 0; // the pieces' y rotation: 0 faces light's side (+Z), PI dark's
+const moveLog = [];
+
+const $ = (id) => document.getElementById(id);
+const modeSel = $('mode'), levelSel = $('level');
+const aiColor = () => (modeSel.value === 'ai-b' ? 'b' : modeSel.value === 'ai-w' ? 'w' : null);
+
+function rebuildPieces() {
+  for (const obj of pieces.values()) scene.remove(obj);
+  pieces = new Map();
+  for (let sq = 0; sq < 64; sq++) {
+    const p = game.board[sq];
+    if (!p) continue;
+    const obj = makePiece(p);
+    obj.position.set(...squarePos(sq));
+    scene.add(obj);
+    pieces.set(sq, obj);
+  }
+  rebuildCaptured();
+}
+
+function rebuildCaptured() {
+  capturedGroup.clear();
+  for (const c of ['w', 'b']) {
+    captured[c].forEach((p, i) => {
+      const obj = makePiece(p);
+      obj.scale.multiplyScalar(0.62);
+      // light's lost pieces line up on dark's right, and the other way round
+      const side = c === 'w' ? -1 : 1;
+      const col = Math.floor(i / 8), row = i % 8;
+      obj.position.set(side * (5.0 + col * 0.6), 0, side * (3.5 - row));
+      obj.rotation.y = facing;
+      capturedGroup.add(obj);
+    });
+  }
+}
+
+function refreshMarks() {
+  markGroup.clear();
+  if (lastMove) { mark(lastMove.from, 'last'); mark(lastMove.to, 'last'); }
+  if (Chess.inCheck(game, game.turn)) mark(Chess.kingSquare(game, game.turn), 'check');
+  if (selected >= 0) {
+    mark(selected, 'select');
+    const seen = new Set();
+    for (const m of legal) {
+      if (m.from !== selected || seen.has(m.to)) continue;
+      seen.add(m.to);
+      mark(m.to, m.captured ? 'capture' : 'move');
+    }
+  }
+}
+
+function refreshStatus() {
+  const st = Chess.status(game);
+  const who = game.turn === 'w' ? 'Light' : 'Dark';
+  $('status').querySelector('.dot').className = `dot ${game.turn}`;
+  let text = `${who} to move${st.check ? ' · check!' : ''}`;
+  over = st.over ? st : null;
+  if (st.over) {
+    const reason = { checkmate: 'Checkmate', stalemate: 'Stalemate', fifty: 'Draw by the fifty-move rule', repetition: 'Draw by repetition', material: 'Draw: not enough material' }[st.result];
+    text = st.result === 'checkmate' ? `Checkmate. ${st.winner === 'w' ? 'Light' : 'Dark'} wins` : reason;
+    showBanner(st, reason);
+  }
+  $('statusText').textContent = text;
+  legal = st.over ? [] : st.moves;
+  $('undo').disabled = !game.history.length || busy;
+  const parts = [];
+  for (let i = 0; i < moveLog.length; i += 2) parts.push(`${i / 2 + 1}. ${moveLog[i]}${moveLog[i + 1] ? ' ' + moveLog[i + 1] : ''}`);
+  $('moves').textContent = parts.join('  ');
+  $('moves').scrollTop = 1e6;
+  refreshMarks();
+}
+
+function showBanner(st, reason) {
+  if (st.result === 'checkmate') {
+    const winner = st.winner;
+    $('bannerTitle').textContent = `${winner === 'w' ? 'Light' : 'Dark'} wins!`;
+    $('bannerText').textContent = `The ${ANIMAL[st.winner === 'w' ? 'b' : 'w'].k.toLowerCase()} is checkmated.`;
+  } else {
+    $('bannerTitle').textContent = 'Draw';
+    $('bannerText').textContent = reason;
+  }
+  $('banner').classList.add('show');
+}
+
+function san(m, before) {
+  if (m.castle) return m.castle === 'K' ? 'O-O' : 'O-O-O';
+  const letter = m.piece.t === 'p' ? '' : m.piece.t.toUpperCase();
+  let dis = '';
+  if (m.piece.t !== 'p') {
+    const twins = before.filter((o) => o.to === m.to && o.piece.t === m.piece.t && o.from !== m.from);
+    if (twins.length) {
+      const sameFile = twins.some((o) => Chess.fileOf(o.from) === Chess.fileOf(m.from));
+      const sameRank = twins.some((o) => Chess.rankOf(o.from) === Chess.rankOf(m.from));
+      dis = !sameFile ? 'abcdefgh'[Chess.fileOf(m.from)] : !sameRank ? String(Chess.rankOf(m.from) + 1) : Chess.squareName(m.from);
+    }
+  } else if (m.captured) dis = 'abcdefgh'[Chess.fileOf(m.from)];
+  return `${letter}${dis}${m.captured ? 'x' : ''}${Chess.squareName(m.to)}${m.promo ? '=' + m.promo.toUpperCase() : ''}`;
+}
+
+// ---------- moving ----------
+const tweens = [];
+function tween(obj, to, { hop = 0.6, duration = 420, onDone } = {}) {
+  const from = obj.position.clone();
+  tweens.push({ obj, from, to: new THREE.Vector3(...to), hop, duration, start: performance.now(), onDone });
+}
+function stepTweens(now) {
+  for (let i = tweens.length - 1; i >= 0; i--) {
+    const t = tweens[i];
+    const k = Math.min(1, (now - t.start) / t.duration);
+    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    t.obj.position.lerpVectors(t.from, t.to, e);
+    t.obj.position.y += Math.sin(Math.PI * k) * t.hop;
+    if (k >= 1) { tweens.splice(i, 1); t.onDone?.(); }
+  }
+}
+
+function animateMove(m) {
+  return new Promise((resolve) => {
+    const obj = pieces.get(m.from);
+    const capSq = m.ep ? m.to + (m.piece.c === 'w' ? -8 : 8) : m.to;
+    const victim = m.captured ? pieces.get(capSq) : null;
+    const dist = Math.hypot(Chess.fileOf(m.to) - Chess.fileOf(m.from), Chess.rankOf(m.to) - Chess.rankOf(m.from));
+    const hop = m.piece.t === 'n' ? 1.1 : 0.25 + dist * 0.08;
+    let pending = 1;
+    const done = () => { if (--pending === 0) resolve(); };
+    tween(obj, squarePos(m.to), { hop, duration: 360 + dist * 45, onDone: () => {
+      if (victim) scene.remove(victim);
+      done();
+    } });
+    if (victim) {
+      pending++;
+      // the captured piece hops off as the attacker lands
+      setTimeout(() => {
+        tween(victim, [victim.position.x, -0.2, victim.position.z], { hop: 0.9, duration: 260, onDone: done });
+      }, 200 + dist * 40);
+    }
+    if (m.castle) {
+      const rFrom = m.castle === 'K' ? m.to + 1 : m.to - 2;
+      const rTo = m.castle === 'K' ? m.to - 1 : m.to + 1;
+      const rook = pieces.get(rFrom);
+      pending++;
+      tween(rook, squarePos(rTo), { hop: 0.5, duration: 480, onDone: done });
+    }
+  });
+}
+
+async function commit(m) {
+  busy = true;
+  selected = -1;
+  const before = legal;
+  const notation = san(m, before);
+  markGroup.clear();
+  await animateMove(m);
+  if (m.captured) captured[m.captured.c].push(m.captured);
+  Chess.play(game, m);
+  const st = Chess.status(game);
+  moveLog.push(notation + (st.over && st.result === 'checkmate' ? '#' : st.check ? '+' : ''));
+  lastMove = m;
+  rebuildPieces();
+  busy = false;
+  refreshStatus();
+  maybeAI();
+}
+
+function maybeAI() {
+  if (over || busy || game.turn !== aiColor()) return;
+  busy = true;
+  $('thinking').textContent = `${game.turn === 'w' ? 'Light' : 'Dark'} is thinking…`;
+  $('undo').disabled = true;
+  setTimeout(() => {
+    const m = Chess.bestMove(game, Number(levelSel.value));
+    $('thinking').textContent = '';
+    busy = false;
+    if (m) commit(m);
+  }, 60);
+}
+
+function choosePromotion(c) {
+  return new Promise((resolve) => {
+    const row = $('promoRow');
+    row.innerHTML = '';
+    for (const t of ['q', 'r', 'b', 'n']) {
+      const b = document.createElement('button');
+      b.innerHTML = `<strong>${ROLE[t]}</strong><br><small>${ANIMAL[c][t]}</small>`;
+      b.onclick = () => { $('promo').classList.remove('show'); resolve(t); };
+      row.appendChild(b);
+    }
+    $('promo').classList.add('show');
+  });
+}
+
+// ---------- input ----------
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downAt = null;
+
+function pick(ev) {
+  pointer.set((ev.clientX / innerWidth) * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects([...pieces.values(), ...squareMeshes], true);
+  for (const h of hits) {
+    const owner = h.object.userData.owner;
+    if (owner) {
+      for (const [sq, obj] of pieces) if (obj === owner) return { sq, piece: owner.userData.piece };
+    }
+    if (h.object.userData.sq !== undefined) return { sq: h.object.userData.sq, piece: game.board[h.object.userData.sq] };
+  }
+  return null;
+}
+
+renderer.domElement.addEventListener('pointerdown', (ev) => { downAt = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener('pointerup', async (ev) => {
+  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 6) return; // a drag rotates the view
+  downAt = null;
+  if (busy || over || game.turn === aiColor()) return;
+  const hit = pick(ev);
+  if (!hit) { selected = -1; refreshMarks(); return; }
+  const { sq } = hit;
+  const p = game.board[sq];
+  if (selected >= 0) {
+    const options = legal.filter((m) => m.from === selected && m.to === sq);
+    if (options.length) {
+      let m = options[0];
+      if (options.length > 1) {
+        const t = await choosePromotion(game.turn);
+        m = options.find((o) => o.promo === t);
+      }
+      commit(m);
+      return;
+    }
+  }
+  selected = p && p.c === game.turn && legal.some((m) => m.from === sq) ? (selected === sq ? -1 : sq) : -1;
+  refreshMarks();
+});
+
+const tip = $('tip');
+renderer.domElement.addEventListener('pointermove', (ev) => {
+  const hit = pick(ev);
+  const p = hit && game.board[hit.sq];
+  if (p) {
+    tip.style.display = 'block';
+    tip.style.left = ev.clientX + 'px';
+    tip.style.top = ev.clientY + 'px';
+    tip.textContent = `${ANIMAL[p.c][p.t]} · ${p.c === 'w' ? 'Light' : 'Dark'} ${ROLE[p.t]} · ${Chess.squareName(hit.sq)}`;
+    renderer.domElement.style.cursor = !busy && p.c === game.turn && game.turn !== aiColor() ? 'pointer' : 'default';
+  } else {
+    tip.style.display = 'none';
+    renderer.domElement.style.cursor = 'default';
+  }
+});
+
+function setView(side, animate = true) {
+  viewSide = side;
+  turnPieces(side === 'w' ? 0 : Math.PI, animate);
+  const z = side === 'w' ? 1 : -1;
+  const to = new THREE.Vector3(0, 9.5, 9.0 * z);
+  if (!animate) { camera.position.copy(to); return; }
+  const from = camera.position.clone();
+  const start = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - start) / 700);
+    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    // swing around the board instead of through it
+    const a0 = Math.atan2(from.x, from.z), a1 = Math.atan2(to.x, to.z) + (z < 0 && a0 >= 0 ? 0 : 0);
+    let da = a1 - a0;
+    if (Math.abs(Math.abs(da) - Math.PI) < 0.01) da = Math.PI;
+    while (da > Math.PI) da -= 2 * Math.PI;
+    while (da < -Math.PI) da += 2 * Math.PI;
+    const a = a0 + da * e;
+    const r0 = Math.hypot(from.x, from.z), r1 = Math.hypot(to.x, to.z);
+    const r = r0 + (r1 - r0) * e;
+    camera.position.set(Math.sin(a) * r, from.y + (to.y - from.y) * e, Math.cos(a) * r);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// the animals turn round (each a moment after the last) to face the new viewer
+function turnPieces(target, animate) {
+  const from = facing;
+  facing = target;
+  const all = [...pieces.values(), ...capturedGroup.children];
+  if (!animate) { for (const o of all) o.rotation.y = target; return; }
+  const start = performance.now();
+  const step = (now) => {
+    let running = false;
+    all.forEach((o, i) => {
+      const k = Math.min(1, Math.max(0, (now - start - i * 12) / 450));
+      if (k < 1) running = true;
+      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      o.rotation.y = from + (target - from) * e;
+    });
+    if (running) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function newGame() {
+  game = Chess.newGame();
+  captured = { w: [], b: [] };
+  selected = -1;
+  lastMove = null;
+  over = null;
+  moveLog.length = 0;
+  $('banner').classList.remove('show');
+  rebuildPieces();
+  refreshStatus();
+  const human = aiColor() === 'w' ? 'b' : 'w';
+  if (aiColor() && viewSide !== human) setView(human);
+  maybeAI();
+}
+
+function undo() {
+  if (busy) return;
+  const plies = aiColor() ? (game.turn === aiColor() ? 1 : 2) : 1;
+  for (let i = 0; i < plies && game.history.length; i++) {
+    const h = game.history[game.history.length - 1];
+    if (h.m.captured) captured[h.m.captured.c].pop();
+    Chess.undoPlay(game);
+    moveLog.pop();
+  }
+  const h = game.history[game.history.length - 1];
+  lastMove = h ? h.m : null;
+  selected = -1;
+  $('banner').classList.remove('show');
+  rebuildPieces();
+  refreshStatus();
+  maybeAI();
+}
+
+$('new').onclick = newGame;
+$('again').onclick = newGame;
+$('close').onclick = () => $('banner').classList.remove('show');
+$('undo').onclick = undo;
+$('flip').onclick = () => setView(viewSide === 'w' ? 'b' : 'w');
+modeSel.onchange = () => {
+  const human = aiColor() === 'w' ? 'b' : 'w';
+  if (aiColor() && viewSide !== human) setView(human);
+  maybeAI();
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// idle life: pieces breathe a little
+function idle(now) {
+  for (const [sq, obj] of pieces) {
+    if (tweens.some((t) => t.obj === obj)) continue;
+    const base = UNIT * SCALE[obj.userData.piece.t];
+    obj.scale.set(base, base * (1 + Math.sin(now / 700 + sq * 1.7) * 0.012), base);
+  }
+}
+
+function frame(now) {
+  stepTweens(now);
+  idle(now);
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+function mulberry(a) {
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+setView('w', false);
+requestAnimationFrame(frame);
+loadModels().then(() => {
+  $('loading').remove();
+  newGame();
+}).catch((err) => {
+  $('loading').textContent = `Could not load the models: ${err.message}. Open it through a local web server (e.g. python3 -m http.server).`;
+});
+</script>
+</body>
+</html>
