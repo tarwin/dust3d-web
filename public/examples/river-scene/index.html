@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>River scene · made with Dust3D Web</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #9fd3e8; font: 14px/1.4 system-ui, sans-serif; }
+      canvas { display: block; }
+      .panel {
+        position: fixed; left: 16px; top: 16px; max-width: 300px; padding: 14px 16px;
+        background: rgb(20 28 36 / 0.78); color: #e8eef3; border-radius: 10px; backdrop-filter: blur(6px);
+      }
+      .panel h1 { margin: 0 0 4px; font-size: 17px; }
+      .panel p { margin: 0 0 10px; color: #aebdc9; }
+      .panel a { color: #8fd0ff; }
+      .panel ul { margin: 0 0 12px; padding-left: 18px; color: #cbd6df; }
+      .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+      button {
+        font: inherit; padding: 6px 12px; border: 0; border-radius: 6px; cursor: pointer;
+        background: #f2a03d; color: #1d1408; font-weight: 600;
+      }
+      button.secondary { background: #3b4b59; color: #e8eef3; font-weight: 500; }
+      .chomp {
+        position: fixed; pointer-events: none; font: 800 28px system-ui, sans-serif; color: #fff;
+        text-shadow: 0 2px 0 #b3401f, 0 4px 10px rgb(0 0 0 / 0.4); transition: transform 0.9s ease-out, opacity 0.9s ease-in;
+      }
+      .loading { position: fixed; inset: 0; display: grid; place-items: center; color: #1d3b4d; font-size: 18px; }
+    </style>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div class="loading" id="loading">Loading models…</div>
+    <div class="panel">
+      <h1>River scene</h1>
+      <p>
+        Every model here was made by Claude in
+        <a href="https://dust3d.tarwin.art" target="_blank" rel="noopener">Dust3D Web</a>
+        through its MCP server, then exported as .glb with its rig and animations.
+      </p>
+      <ul>
+        <li>Feed the crocodile, or wait for a piranha to jump</li>
+        <li>Click the crocodile, snake or turtle</li>
+        <li>Drag to orbit, scroll to zoom</li>
+      </ul>
+      <div class="buttons">
+        <button id="feed">Feed the crocodile</button>
+        <button id="spin" class="secondary">Auto-rotate</button>
+      </div>
+    </div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

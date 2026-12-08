@@ -181,6 +181,11 @@ export class Viewer {
     if (useTexture) {
       material = this.texturedMaterial!.clone();
       material.polygonOffset = false;
+      // glTF keeps roughness (G) and metalness (B) in one texture, as our ORM map does. Give
+      // the exporter that one texture for both: with only one of them set it would merge
+      // them on a canvas, and it cannot draw a DataTexture's pixels there.
+      const orm = material.roughnessMap ?? material.metalnessMap;
+      if (orm) material.roughnessMap = material.metalnessMap = orm;
     } else {
       material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
     }

@@ -1,0 +1,12 @@
+{
+ "name": "rock",
+ "defaults": {"smooth": 0, "subdivided": false, "rounded": true, "interpolate": false},
+ "parts": [
+  {"name": "boulder", "color": "#8b9096", "cutFace": "Pentagon", "cutRotation": 0.13, "flatten": {"y": 0.72},
+   "nodes": [[-0.24, 0.07, 0.01, 0.1], [-0.08, 0.12, 0.03, 0.18], [0.1, 0.11, -0.02, 0.17], [0.24, 0.06, 0.02, 0.09]]},
+  {"name": "stone", "color": "#7c8187", "combine": "Uncombined", "cutFace": "Pentagon", "cutRotation": 0.4, "flatten": {"y": 0.6},
+   "nodes": [[0.2, 0.04, 0.18, 0.06], [0.3, 0.035, 0.22, 0.045]]},
+  {"name": "pebble", "color": "#9aa0a6", "combine": "Uncombined", "cutFace": "Pentagon", "flatten": {"y": 0.6},
+   "nodes": [[-0.25, 0.025, 0.17, 0.04], [-0.2, 0.025, 0.2, 0.035]]}
+ ]
+}

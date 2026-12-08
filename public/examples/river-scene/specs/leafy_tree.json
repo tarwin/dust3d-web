@@ -1,0 +1,185 @@
+{
+ "name": "leafy_tree",
+ "defaults": {
+  "smooth": 20,
+  "subdivided": false
+ },
+ "parts": [
+  {
+   "name": "trunk",
+   "color": "#6e4c2f",
+   "cutFace": "Pentagon",
+   "interpolate": false,
+   "nodes": [
+    [
+     0,
+     0,
+     0,
+     0.075
+    ],
+    [
+     0,
+     0.25,
+     0,
+     0.06
+    ],
+    [
+     0.02,
+     0.5,
+     0,
+     0.05
+    ],
+    [
+     0.03,
+     0.62,
+     0,
+     0.04
+    ]
+   ]
+  },
+  {
+   "name": "branch_l",
+   "color": "#6e4c2f",
+   "cutFace": "Pentagon",
+   "interpolate": false,
+   "nodes": [
+    [
+     0.0,
+     0.38,
+     0,
+     0.045
+    ],
+    [
+     0.14,
+     0.55,
+     0.03,
+     0.03
+    ],
+    [
+     0.2,
+     0.62,
+     0.04,
+     0.022
+    ]
+   ],
+   "hard": true
+  },
+  {
+   "name": "branch_r",
+   "color": "#6e4c2f",
+   "cutFace": "Pentagon",
+   "interpolate": false,
+   "nodes": [
+    [
+     0.0,
+     0.42,
+     0,
+     0.04
+    ],
+    [
+     -0.13,
+     0.57,
+     -0.04,
+     0.028
+    ],
+    [
+     -0.19,
+     0.64,
+     -0.05,
+     0.02
+    ]
+   ],
+   "hard": true
+  },
+  {
+   "name": "leaves_0",
+   "color": "#4f9c3c",
+   "combine": "Uncombined",
+   "nodes": [
+    [
+     0,
+     0.78,
+     0,
+     0.25
+    ]
+   ],
+   "cutFace": "Hexagon",
+   "rounded": true
+  },
+  {
+   "name": "leaves_1",
+   "color": "#5fae45",
+   "combine": "Uncombined",
+   "nodes": [
+    [
+     0.2,
+     0.68,
+     0.05,
+     0.19
+    ]
+   ],
+   "cutFace": "Hexagon",
+   "rounded": true
+  },
+  {
+   "name": "leaves_2",
+   "color": "#47913a",
+   "combine": "Uncombined",
+   "nodes": [
+    [
+     -0.19,
+     0.7,
+     -0.05,
+     0.2
+    ]
+   ],
+   "cutFace": "Hexagon",
+   "rounded": true
+  },
+  {
+   "name": "leaves_3",
+   "color": "#58a641",
+   "combine": "Uncombined",
+   "nodes": [
+    [
+     0.04,
+     0.7,
+     0.2,
+     0.18
+    ]
+   ],
+   "cutFace": "Hexagon",
+   "rounded": true
+  },
+  {
+   "name": "leaves_4",
+   "color": "#4f9c3c",
+   "combine": "Uncombined",
+   "nodes": [
+    [
+     -0.03,
+     0.72,
+     -0.2,
+     0.18
+    ]
+   ],
+   "cutFace": "Hexagon",
+   "rounded": true
+  },
+  {
+   "name": "leaves_5",
+   "color": "#62b348",
+   "combine": "Uncombined",
+   "nodes": [
+    [
+     0.02,
+     0.95,
+     -0.02,
+     0.16
+    ]
+   ],
+   "cutFace": "Hexagon",
+   "rounded": true
+  }
+ ]
+}

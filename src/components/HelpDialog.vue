@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { state } from '../app/store.ts';
 
+const version = __APP_VERSION__;
 const dialog = ref<HTMLDialogElement>();
 watch(
   () => state.helpOpen,
@@ -28,6 +29,7 @@ watch(
         <a href="https://github.com/tarwin/dust3d-web" target="_blank" rel="noopener">GitHub</a> too
         (<a href="https://github.com/tarwin/dust3d-web/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a>).
       </p>
+      <p class="version">Version {{ version }}</p>
     </section>
     <h2>Keyboard and mouse</h2>
     <div class="help-columns">

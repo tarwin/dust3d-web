@@ -1,0 +1,122 @@
+Ó=DUST3D 1.0 xml 0000000135
+<?xml version="1.0" encoding="UTF-8"?>
+<ds3>
+    <model name="model.xml" offset="0" size="17416"/>
+</ds3>
+<?xml version="1.0" encoding="UTF-8"?>
+<canvas originX="0.730000" originY="0.975000" originZ="2.151000" rigType="Bird">
+ <nodes>
+  <node id="{086c0e59-b982-57c2-8b70-c14288bff32c}" partId="{19ef25cc-704d-5077-b487-2273f756aec4}" radius="0.110000" x="0.730000" y="0.415000" z="2.031000"/>
+  <node id="{0d50c8cb-48d5-5f7e-b662-2cef44341e6a}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" radius="0.080000" x="0.790000" y="0.535000" z="2.191000"/>
+  <node id="{10bba2e1-e528-5fbc-8c11-579b4854f03d}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" radius="0.070000" x="0.730000" y="0.205000" z="1.879000"/>
+  <node id="{1dbfbd72-e66d-5b94-851b-19d86200e983}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" radius="0.060000" x="0.730000" y="0.545000" z="2.431000"/>
+  <node id="{27e31a80-d1fd-5bb9-8e86-adc9031da7fa}" partId="{19ef25cc-704d-5077-b487-2273f756aec4}" radius="0.085000" x="0.730000" y="0.315000" z="1.961000"/>
+  <node id="{28d084c3-679a-55e0-8c89-9c9a013c3e8d}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" radius="0.078000" x="0.800000" y="0.635000" z="2.181000"/>
+  <node id="{2a28bcc0-7757-5b2e-9b0e-f63023d9031b}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" radius="0.060000" x="0.730000" y="0.205000" z="1.731000"/>
+  <node id="{45c2cbd8-2d62-5c40-b0f8-cabd1b67d612}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" radius="0.000500" x="0.830000" y="0.975000" z="2.151000"/>
+  <node id="{4d3c285f-d584-574e-b294-a52df7e9c04d}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" radius="0.080000" x="0.730000" y="0.555000" z="2.411000"/>
+  <node id="{54c91b3b-4c59-5fe9-bfec-5c38cd4e3356}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" radius="0.025000" x="0.800000" y="0.715000" z="2.171000"/>
+  <node id="{63582bd8-c142-5c90-a773-958c1d961be3}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" radius="0.016000" x="0.800000" y="0.875000" z="2.151000"/>
+  <node id="{6406a286-ac92-541f-b6f3-33d81ec5acae}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" radius="0.067000" x="0.730000" y="0.559000" z="2.480000"/>
+  <node id="{6d3cfe5b-ecc9-50cd-b65c-858fd1338020}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" radius="0.080000" x="0.730000" y="0.585000" z="2.571000"/>
+  <node id="{6d868686-2683-5e45-954b-2f1489deade8}" partId="{34d5e1f6-2e98-54bf-a3de-5ebed16e58e2}" radius="0.100000" x="0.730000" y="0.265000" z="1.981000"/>
+  <node id="{7cb09f53-ca73-561a-a7a6-e1d36393e717}" partId="{d7b40965-75f5-534f-8892-73611866e599}" radius="0.091000" x="0.847741" y="0.385934" z="2.103591"/>
+  <node id="{80472d7b-25b8-562e-97d3-881797fc55b0}" partId="{d00eaebf-b68b-58d4-b120-25131d6d8a61}" radius="0.022000" x="0.730000" y="0.260000" z="1.551000"/>
+  <node id="{8597d68a-5daf-5e8a-8186-6f0170132750}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" radius="0.000500" x="0.780000" y="0.885000" z="2.151000"/>
+  <node id="{941d554f-11da-5f87-9981-9e0c62383395}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" radius="0.016000" x="0.800000" y="0.955000" z="2.131000"/>
+  <node id="{9586aef1-9e3b-5f1d-9988-ef17ee24aaa0}" partId="{d7b40965-75f5-534f-8892-73611866e599}" radius="0.115000" x="1.010000" y="0.425000" z="2.151000"/>
+  <node id="{95abe3bd-371c-5de3-9778-7a75e648ec27}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" radius="0.040000" x="0.730000" y="0.235000" z="1.611000"/>
+  <node id="{9afeaffe-5325-5be5-8e70-b3b510789800}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" radius="0.060000" x="0.730000" y="0.645000" z="2.771000"/>
+  <node id="{a08583e9-3714-5cc3-8b6a-8fa2128699cb}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" radius="0.000500" x="0.680000" y="0.885000" z="2.151000"/>
+  <node id="{a0dcd396-d4db-5e4f-a790-c3d918ff4ada}" partId="{34d5e1f6-2e98-54bf-a3de-5ebed16e58e2}" radius="0.095000" x="0.730000" y="0.195000" z="1.911000"/>
+  <node id="{a17a0921-b953-5e1e-93d1-fd6783a7e682}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" radius="0.140000" x="0.730000" y="0.515000" z="2.291000"/>
+  <node id="{b27fba26-c0b3-57b9-b6af-f0cae7a77785}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" radius="0.012000" x="0.800000" y="0.963000" z="2.051000"/>
+  <node id="{ba43353e-dc2d-5751-910d-5966fc4a9218}" partId="{3fe84632-f65b-56ce-b602-8a9f89612ccc}" radius="0.028000" x="0.798000" y="0.175000" z="1.891000"/>
+  <node id="{bbc13f55-5459-5834-8ed3-e084c46259a1}" partId="{282fada2-76d7-51b4-ad4a-d74447114292}" radius="0.014000" x="0.815000" y="0.170000" z="1.886000"/>
+  <node id="{bd5bcc9e-dea2-53e0-95ed-39a12e9c4fe8}" partId="{d7b40965-75f5-534f-8892-73611866e599}" radius="0.080000" x="1.170000" y="0.495000" z="2.201000"/>
+  <node id="{c0e85d58-877e-5de0-90bd-7795ccefa006}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" radius="0.160000" x="0.730000" y="0.455000" z="2.131000"/>
+  <node id="{c4a6f39a-7fa7-50f7-84bb-40c17be0ab8e}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" radius="0.120000" x="0.730000" y="0.375000" z="2.031000"/>
+  <node id="{cd822803-5463-5896-8748-bc765e51b451}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" radius="0.000500" x="0.630000" y="0.975000" z="2.151000"/>
+  <node id="{d3ecb9c6-7d30-52fb-a456-94cfc5fa66a7}" partId="{d7b40965-75f5-534f-8892-73611866e599}" radius="0.030000" x="1.330000" y="0.575000" z="2.271000"/>
+  <node id="{d97b5dec-87ce-52c7-8ee3-a35b37bf2736}" partId="{d00eaebf-b68b-58d4-b120-25131d6d8a61}" radius="0.006000" x="0.730000" y="0.285000" z="1.516000"/>
+  <node id="{da5080da-c5a7-5d30-93ed-dcf12317a134}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" radius="0.086000" x="0.730000" y="0.290000" z="1.988500"/>
+  <node id="{daa19833-4bf4-53fa-b707-3b5f91d6f321}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" radius="0.012000" x="0.730000" y="0.275000" z="1.531000"/>
+  <node id="{e89b8ddf-7870-5b39-a237-6e8d3a5579e5}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" radius="0.000500" x="0.690000" y="1.045000" z="2.151000"/>
+  <node id="{f32b36a5-5057-5d9e-9878-7a2de7ba3b8a}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" radius="0.080000" x="0.730000" y="0.275000" z="1.981000"/>
+  <node id="{fa0828aa-e4cd-5dad-b71f-21cbf0bfa1de}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" radius="0.000500" x="0.770000" y="1.045000" z="2.151000"/>
+ </nodes>
+ <edges>
+  <edge boneName="LeftWingHand" from="{bd5bcc9e-dea2-53e0-95ed-39a12e9c4fe8}" id="{00a37482-61d7-596b-9458-0464d90fd3dd}" partId="{d7b40965-75f5-534f-8892-73611866e599}" to="{d3ecb9c6-7d30-52fb-a456-94cfc5fa66a7}"/>
+  <edge boneName="TailBase" from="{6406a286-ac92-541f-b6f3-33d81ec5acae}" id="{07217a59-6bee-5a48-bad5-7586b0f3a6b8}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" to="{6d3cfe5b-ecc9-50cd-b65c-858fd1338020}"/>
+  <edge boneName="Neck" from="{c4a6f39a-7fa7-50f7-84bb-40c17be0ab8e}" id="{1c887c8a-a937-5d9f-a1f1-57807f21491e}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" to="{da5080da-c5a7-5d30-93ed-dcf12317a134}"/>
+  <edge boneName="Beak" from="{80472d7b-25b8-562e-97d3-881797fc55b0}" id="{2275f020-fba4-5ea4-bf4f-8fcbf6e59c3c}" partId="{d00eaebf-b68b-58d4-b120-25131d6d8a61}" to="{d97b5dec-87ce-52c7-8ee3-a35b37bf2736}"/>
+  <edge boneName="TailFeathers" from="{6d3cfe5b-ecc9-50cd-b65c-858fd1338020}" id="{2793cc13-c73b-561d-b573-d2439b2b6b72}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" to="{9afeaffe-5325-5be5-8e70-b3b510789800}"/>
+  <edge from="{a08583e9-3714-5cc3-8b6a-8fa2128699cb}" id="{2bdd2861-4640-549c-889d-1042ba46db99}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" to="{cd822803-5463-5896-8748-bc765e51b451}"/>
+  <edge boneName="LeftUpperLeg" from="{28d084c3-679a-55e0-8c89-9c9a013c3e8d}" id="{340a0418-1ac6-590d-815c-6e6696c68d38}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" to="{54c91b3b-4c59-5fe9-bfec-5c38cd4e3356}"/>
+  <edge boneName="LeftFoot" from="{63582bd8-c142-5c90-a773-958c1d961be3}" id="{3816bfd4-9136-59d1-940d-f6ad699f0124}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" to="{941d554f-11da-5f87-9981-9e0c62383395}"/>
+  <edge boneName="LeftUpperLeg" from="{0d50c8cb-48d5-5f7e-b662-2cef44341e6a}" id="{425673af-9456-5088-9a9e-61f4d393cd49}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" to="{28d084c3-679a-55e0-8c89-9c9a013c3e8d}"/>
+  <edge from="{45c2cbd8-2d62-5c40-b0f8-cabd1b67d612}" id="{47952b4c-0034-5847-8654-5650bd879c59}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" to="{8597d68a-5daf-5e8a-8186-6f0170132750}"/>
+  <edge from="{e89b8ddf-7870-5b39-a237-6e8d3a5579e5}" id="{4911edf7-2b59-51d7-8cf2-3f1ad2c6f43f}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" to="{fa0828aa-e4cd-5dad-b71f-21cbf0bfa1de}"/>
+  <edge boneName="LeftWingShoulder" from="{7cb09f53-ca73-561a-a7a6-e1d36393e717}" id="{4c898566-08d2-51ac-a666-631ffc4a3a11}" partId="{d7b40965-75f5-534f-8892-73611866e599}" to="{9586aef1-9e3b-5f1d-9988-ef17ee24aaa0}"/>
+  <edge boneName="LeftWingElbow" from="{9586aef1-9e3b-5f1d-9988-ef17ee24aaa0}" id="{4f748a2b-e1a6-5c36-a61a-ea0dacecc0cd}" partId="{d7b40965-75f5-534f-8892-73611866e599}" to="{bd5bcc9e-dea2-53e0-95ed-39a12e9c4fe8}"/>
+  <edge from="{8597d68a-5daf-5e8a-8186-6f0170132750}" id="{56dacefc-cc0b-5e25-bae8-1d99c68e7ca1}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" to="{a08583e9-3714-5cc3-8b6a-8fa2128699cb}"/>
+  <edge boneName="TailBase" from="{1dbfbd72-e66d-5b94-851b-19d86200e983}" id="{5e943fa3-9f06-558e-83d6-1ca3a6cc84b7}" partId="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" to="{6406a286-ac92-541f-b6f3-33d81ec5acae}"/>
+  <edge from="{fa0828aa-e4cd-5dad-b71f-21cbf0bfa1de}" id="{5fe7dac4-7178-5801-89bc-946b4f95bce2}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" to="{45c2cbd8-2d62-5c40-b0f8-cabd1b67d612}"/>
+  <edge from="{cd822803-5463-5896-8748-bc765e51b451}" id="{64223e03-c94e-5515-9ed4-0a9ed898b2c8}" partId="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" to="{e89b8ddf-7870-5b39-a237-6e8d3a5579e5}"/>
+  <edge boneName="Pelvis" from="{4d3c285f-d584-574e-b294-a52df7e9c04d}" id="{776732c9-8d71-582a-930d-d54f2afdb57a}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" to="{a17a0921-b953-5e1e-93d1-fd6783a7e682}"/>
+  <edge boneName="LeftFoot" from="{941d554f-11da-5f87-9981-9e0c62383395}" id="{8461c267-8974-5d01-a500-b550841ba988}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" to="{b27fba26-c0b3-57b9-b6af-f0cae7a77785}"/>
+  <edge boneName="LeftLowerLeg" from="{54c91b3b-4c59-5fe9-bfec-5c38cd4e3356}" id="{9fcde2b3-e184-56bd-978b-95cbdf471702}" partId="{c39eef4e-224d-5f74-bce7-121d427838ce}" to="{63582bd8-c142-5c90-a773-958c1d961be3}"/>
+  <edge boneName="Head" from="{6d868686-2683-5e45-954b-2f1489deade8}" id="{a86409af-2986-5d46-86dc-275c9545ac43}" partId="{34d5e1f6-2e98-54bf-a3de-5ebed16e58e2}" to="{a0dcd396-d4db-5e4f-a790-c3d918ff4ada}"/>
+  <edge boneName="Neck" from="{086c0e59-b982-57c2-8b70-c14288bff32c}" id="{b4075202-728c-5903-ba8a-d391cfda4865}" partId="{19ef25cc-704d-5077-b487-2273f756aec4}" to="{27e31a80-d1fd-5bb9-8e86-adc9031da7fa}"/>
+  <edge boneName="Chest" from="{c0e85d58-877e-5de0-90bd-7795ccefa006}" id="{b4855152-cd48-57c3-be1a-bbb504715c82}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" to="{c4a6f39a-7fa7-50f7-84bb-40c17be0ab8e}"/>
+  <edge boneName="Beak" from="{95abe3bd-371c-5de3-9778-7a75e648ec27}" id="{b58fde6d-7920-5db7-ae5c-7a0e5b2aca5b}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" to="{daa19833-4bf4-53fa-b707-3b5f91d6f321}"/>
+  <edge boneName="Spine" from="{a17a0921-b953-5e1e-93d1-fd6783a7e682}" id="{c17b6879-2d93-5442-814a-fc21a64daab7}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" to="{c0e85d58-877e-5de0-90bd-7795ccefa006}"/>
+  <edge boneName="Neck" from="{da5080da-c5a7-5d30-93ed-dcf12317a134}" id="{d0f420f3-a314-546f-98c1-8876b002b673}" partId="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" to="{f32b36a5-5057-5d9e-9878-7a2de7ba3b8a}"/>
+  <edge boneName="Beak" from="{10bba2e1-e528-5fbc-8c11-579b4854f03d}" id="{ea9666de-b2c8-5694-b3d4-681acf21f495}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" to="{2a28bcc0-7757-5b2e-9b0e-f63023d9031b}"/>
+  <edge boneName="Beak" from="{2a28bcc0-7757-5b2e-9b0e-f63023d9031b}" id="{eb57cd52-bb75-52cf-8048-855a6fbababc}" partId="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" to="{95abe3bd-371c-5de3-9778-7a75e648ec27}"/>
+ </edges>
+ <parts>
+  <part chamfered="false" cutFace="Hexagon" disabled="false" id="{19ef25cc-704d-5077-b487-2273f756aec4}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="Hexagon" deformWidth="0.250000" disabled="false" id="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="Hexagon" disabled="false" id="{282fada2-76d7-51b4-ad4a-d74447114292}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="true"/>
+  <part chamfered="false" cutFace="Hexagon" disabled="false" id="{34d5e1f6-2e98-54bf-a3de-5ebed16e58e2}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" deformThickness="0.600000" disabled="false" id="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="Hexagon" disabled="false" id="{3fe84632-f65b-56ce-b602-8a9f89612ccc}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="true"/>
+  <part chamfered="false" disabled="false" id="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" locked="false" rounded="false" subdived="false" target="CutFace" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="Hexagon" disabled="false" id="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="Hexagon" disabled="false" id="{c39eef4e-224d-5f74-bce7-121d427838ce}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="true"/>
+  <part chamfered="false" cutFace="Hexagon" deformThickness="0.600000" disabled="false" id="{d00eaebf-b68b-58d4-b120-25131d6d8a61}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="false"/>
+  <part chamfered="false" cutFace="Hexagon" deformThickness="0.220000" disabled="false" id="{d7b40965-75f5-534f-8892-73611866e599}" locked="false" rounded="true" subdived="false" visible="true" xMirrored="true"/>
+ </parts>
+ <components>
+  <component color="#ff1c1c22" combineMode="Normal" expanded="false" id="{5e60c09b-1a77-5f93-9c76-d64fa69fcbe7}" linkData="{652dce39-720d-51b6-bae1-d5d4a68fd36c}" linkDataType="partId" name="body" smoothCutoffDegrees="25.000000">
+  </component>
+  <component color="#fff3ecd2" combineMode="Normal" expanded="false" id="{c10ea84e-c28d-5e4f-82d5-b29575238cce}" linkData="{19ef25cc-704d-5077-b487-2273f756aec4}" linkDataType="partId" name="throat" smoothCutoffDegrees="25.000000">
+  </component>
+  <component color="#ff1c1c22" combineMode="Normal" expanded="false" id="{d93fa8b1-a9ef-5dac-9f45-abdb2521bcb9}" linkData="{34d5e1f6-2e98-54bf-a3de-5ebed16e58e2}" linkDataType="partId" name="head" smoothCutoffDegrees="25.000000">
+  </component>
+  <component color="#fff28c1c" combineMode="Normal" expanded="false" id="{c592f67e-1ef7-525e-b8fd-41f937956ae0}" linkData="{3528e843-19a3-56ca-9c2b-dd4824ebc49b}" linkDataType="partId" name="beak" smoothCutoffDegrees="25.000000">
+  </component>
+  <component color="#ff1c1c22" combineMode="Normal" expanded="false" id="{0c82a497-8a68-5997-a596-fdab581c6531}" linkData="{1ec9a02d-9eb9-505e-94bc-5b8a94dca55c}" linkDataType="partId" name="tail" smoothCutoffDegrees="25.000000">
+  </component>
+  <component color="#ff1c1c22" combineMode="Normal" expanded="false" id="{190e5be6-eca8-536f-9553-1ff85f5c3978}" linkData="{d7b40965-75f5-534f-8892-73611866e599}" linkDataType="partId" name="wing" smoothCutoffDegrees="25.000000">
+  </component>
+  <component color="#ff4a6fb0" combineMode="Normal" expanded="false" id="{3a76195b-7e68-5b00-af44-37403585de84}" linkData="{c39eef4e-224d-5f74-bce7-121d427838ce}" linkDataType="partId" name="leg" smoothCutoffDegrees="25.000000">
+  </component>
+  <component combineMode="Normal" expanded="false" id="{13c90da2-de4d-5b5e-a787-0f03ac02e047}" name="toucan_uncombined" smoothCutoffDegrees="0.000000">
+   <component color="#ffc0262d" combineMode="Uncombined" expanded="false" id="{ba34b761-53b3-56f2-910f-4df7be5ad83b}" linkData="{d00eaebf-b68b-58d4-b120-25131d6d8a61}" linkDataType="partId" name="beak_tip" smoothCutoffDegrees="25.000000">
+   </component>
+   <component color="#ff7fd0e8" combineMode="Uncombined" expanded="false" id="{617b9e66-077b-530b-9ce9-3247471ab056}" linkData="{3fe84632-f65b-56ce-b602-8a9f89612ccc}" linkDataType="partId" name="eye_ring" smoothCutoffDegrees="25.000000">
+   </component>
+   <component color="#ff0a0a0a" combineMode="Uncombined" expanded="false" id="{980b34de-e683-5b34-947b-ef418df1db94}" linkData="{282fada2-76d7-51b4-ad4a-d74447114292}" linkDataType="partId" name="eye" smoothCutoffDegrees="25.000000">
+   </component>
+  </component>
+  <component combineMode="Normal" expanded="false" id="{20b76e16-3313-5c52-b7aa-54f819ee72d8}" linkData="{5a12c8eb-d264-5e11-8c49-6623b29d8849}" linkDataType="partId" name="cutface0" smoothCutoffDegrees="0.000000">
+  </component>
+ </components>
+ <animations>
+  <animation id="{18aeae83-e201-5e20-9e7f-f989f2b764cd}" name="fly" type="BirdFly"/>
+  <animation id="{4a0c2d67-bdb3-50f6-976c-5b644901e43f}" name="walk" type="BirdWalk"/>
+  <animation id="{a203c2b7-0e37-517a-b7ce-9c8c60bacb8f}" name="idle" type="BirdIdle"/>
+ </animations>
+</canvas>

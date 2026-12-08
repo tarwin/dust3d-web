@@ -7,8 +7,10 @@ const dialog = ref<HTMLDialogElement>();
 watch(
   () => state.agentOpen,
   (open) => {
-    if (open && !dialog.value!.open) dialog.value!.showModal();
-    else if (!open && dialog.value!.open) dialog.value!.close();
+    if (open && !dialog.value!.open) {
+      dialog.value!.showModal();
+      dialog.value!.scrollTop = 0; // focusing Close would leave it scrolled to the bottom
+    } else if (!open && dialog.value!.open) dialog.value!.close();
   },
 );
 
@@ -46,6 +48,20 @@ const statusText = computed(() => {
         {{ state.agent === 'off' ? 'Turn on' : 'Turn off' }}
       </button>
     </div>
+
+    <h3>What you can make</h3>
+    <a class="agent-example" href="/examples/river-scene/index.html" target="_blank" rel="noopener">
+      <img src="/examples/river-scene/preview.jpg" alt="A low-poly river scene: a crocodile snapping at a leaping piranha, toucans flying over palm trees, a turtle on the beach" width="560" height="323" loading="lazy" />
+      <span class="agent-example-text">
+        <strong>River scene</strong>
+        <span>
+          Ten rigged, animated models and a three.js scene to show them off, built with a couple of prompts like
+          <em>“Make a low-poly crocodile, then nine more river creatures and trees. Export them as .glb and put them in a
+          three.js scene doing something fun.”</em>
+        </span>
+        <span class="agent-example-open">Open the example ↗</span>
+      </span>
+    </a>
 
     <h3>Set up</h3>
     <ol>

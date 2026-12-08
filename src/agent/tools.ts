@@ -247,6 +247,7 @@ export const tools: Record<string, Handler> = {
       canUndo: doc.canUndo,
       canRedo: doc.canRedo,
       url: location.href,
+      appVersion: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev',
     };
     return { content: [text(json(info))] };
   },
