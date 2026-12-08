@@ -31,6 +31,40 @@ function rgb(color: string): string {
   return c.length === 9 && c.startsWith('#ff') ? `#${c.slice(3)}` : c;
 }
 
+const swapSide = (bone: string) => bone.replace(/Left/g, '\0').replace(/Right/g, 'Left').replace(/\0/g, 'Right');
+const without = (o: JsonObject, ...keys: string[]) => JSON.stringify(Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k))));
+const same = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+
+/** Is m the copy compile writes for a mirrored stitched-lines group g (lines reversed, x negated, Left/Right swapped)? */
+function isStitchMirror(g: JsonObject, m: JsonObject): boolean {
+  const a = g.lines as JsonObject[];
+  const b = m.lines as JsonObject[];
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  if (without(g, 'name', 'lines') !== without(m, 'name', 'lines')) return false;
+  return a.every((line, i) => {
+    const copy = b[a.length - 1 - i];
+    if (copy.name !== `${line.name}~mirror` || without(line, 'name', 'nodes', 'bones') !== without(copy, 'name', 'nodes', 'bones')) return false;
+    const bones = line.bones as string[] | undefined;
+    if (JSON.stringify(bones?.map(swapSide)) !== JSON.stringify(copy.bones)) return false;
+    const [p, q] = [line.nodes as number[][], copy.nodes as number[][]];
+    return p.length === q.length && p.every((n, j) => n.length === q[j].length && n.every((v, k) => same(k === 0 ? -v : v, q[j][k])));
+  });
+}
+
+/** Mirrored stitched-lines groups come back as two groups, X and X~mirror: fold them into X with mirror: true. */
+function foldStitchMirrors(items: Json[]) {
+  for (const e of items) if (e && typeof e === 'object' && !Array.isArray(e) && Array.isArray(e.group)) foldStitchMirrors(e.group);
+  for (let i = 0; i < items.length; i++) {
+    const g = items[i] as JsonObject;
+    if (!g || g.stitch !== 'lines' || g.mirror) continue;
+    const j = items.findIndex((m) => !!m && typeof m === 'object' && !Array.isArray(m) && m.name === `${g.name}~mirror` && m.stitch === 'lines');
+    if (j < 0 || !isStitchMirror(g, items[j] as JsonObject)) continue;
+    g.mirror = true;
+    items.splice(j, 1);
+    if (j < i) i--;
+  }
+}
+
 export interface DecompileResult {
   spec: JsonObject;
   warnings: string[];
@@ -260,6 +294,7 @@ export function decompileSnapshot(s: Snapshot, name = 'model'): DecompileResult 
   };
 
   const parts = splitIds(s.rootComponent.children).map(element).filter((e): e is JsonObject => !!e);
+  foldStitchMirrors(parts);
   const resolveBind = (items: Json[]) => {
     for (const e of items) {
       if (!e || typeof e !== 'object' || Array.isArray(e) || !Array.isArray(e.group)) continue;

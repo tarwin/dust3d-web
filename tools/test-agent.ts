@@ -84,6 +84,9 @@ for (const file of examples) {
     const again = compileSpec(parseSpec(back.spec), { origin: { x: Number(snapshot.canvas.originX), y: Number(snapshot.canvas.originY), z: Number(snapshot.canvas.originZ) } });
     const probe2 = await engine.probe(serializeSnapshotXml(again.snapshot, { includeInternal: true }));
     if (meshFingerprint(probe2.positions) !== meshFingerprint(probe.positions)) fail(`${file}: spec -> document -> spec round trip changed the mesh`);
+    // mirrored shells read back as one group with mirror: true, not as X and X~mirror
+    const mirrorCopies = JSON.stringify(back.spec).match(/"name":"[^"]*~mirror"/g);
+    if (mirrorCopies) fail(`${file}: decompile kept mirror copies ${mirrorCopies.join(', ')}`);
   } catch (error) {
     fail(`${file}: ${(error as Error).stack}`);
   }
@@ -120,6 +123,41 @@ if (fox) {
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   if (result.penaltyAfter > result.penaltyBefore - 10) fail(`tune: penalty ${result.penaltyBefore} -> ${result.penaltyAfter}`);
   else console.log(`ok   tune: penalty ${result.penaltyBefore} -> ${result.penaltyAfter}, ${result.changes.length} changes, ${result.evaluations} evaluations, ${seconds} s`);
+
+  // A mirrored stitched fin, tuned the way the MCP tool does it (from the document read
+  // back): the fin stays one mirrored group, its tips stay put and its roots move only a
+  // little along their lines.
+  const fin: JsonObject = {
+    name: 'fin_fish',
+    parts: [
+      { name: 'body', flatten: { x: 0.55 }, cutFace: 'Hexagon', nodes: [[0, 0, 0.34, 0.05], [0, 0.01, 0.26, 0.14], [0, 0.03, 0.1, 0.2], [0, 0.03, -0.06, 0.16], [0, 0.03, -0.2, 0.08]] },
+      {
+        name: 'pectoral_fin', stitch: 'lines', mirror: true, color: '#d9502f',
+        lines: [
+          { nodes: [[0.08, -0.04, 0.16, 0.025], [0.17, -0.1, 0.06, 0.003]] },
+          { nodes: [[0.08, -0.06, 0.12, 0.025], [0.16, -0.13, 0.03, 0.003]] },
+        ],
+      },
+    ],
+  };
+  const finDoc = compileSpec(parseSpec(fin)).snapshot;
+  const readBack = decompileSnapshot(finDoc, 'fin_fish').spec;
+  const finTuned = await tuneSeams(readBack, evaluate, { target: 0 });
+  const shellsAfter = (finTuned.spec.parts as JsonObject[]).filter((e) => e.stitch === 'lines');
+  const problems: string[] = [];
+  if (shellsAfter.length !== 1 || shellsAfter[0].name !== 'pectoral_fin' || shellsAfter[0].mirror !== true) problems.push(`shells after tuning: ${shellsAfter.map((g) => `${g.name}${g.mirror ? ' (mirror)' : ''}`).join(', ')}`);
+  else {
+    const before = (fin.parts as JsonObject[])[1].lines as JsonObject[];
+    (shellsAfter[0].lines as JsonObject[]).forEach((line, i) => {
+      const [a, b] = [line.nodes as number[][], before[i].nodes as number[][]];
+      if (a[1].some((v, k) => Math.abs(v - b[1][k]) > 1e-6)) problems.push(`line ${i} tip moved`);
+      const moved = Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1], a[0][2] - b[0][2]);
+      const segment = Math.hypot(b[1][0] - b[0][0], b[1][1] - b[0][1], b[1][2] - b[0][2]);
+      if (moved > 0.5 * segment + 1e-6) problems.push(`line ${i} root moved ${moved.toFixed(3)} (segment ${segment.toFixed(3)})`);
+    });
+  }
+  if (problems.length) fail(`tune mirrored fin: ${problems.join('; ')}`);
+  else console.log(`ok   tune mirrored fin: penalty ${finTuned.penaltyBefore} -> ${finTuned.penaltyAfter}, ${finTuned.changes.map((c) => `${c.part}: ${c.change}`).join('; ') || 'no changes'}`);
 }
 
 engine.close();

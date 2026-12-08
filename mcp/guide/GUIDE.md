@@ -428,6 +428,12 @@ string for all. Valid names, animation types and their parameters: `list_rigs`.
 - Animations: `["QuadrupedWalk", {"type": "QuadrupedRun", "name": "run", "params": {...}}]`.
   Tune amplitude-like params for unusual bodies (the goldfish swim uses
   `spineAmplitude 0.035`; the T-rex walk `armSwingFactor 0.2` for tiny arms).
+- **Snakes**: give `SnakeSlither` `"headPullFactor": 0`. Its default (0.3) pulls the head
+  forward and back by about a fifth of the body's length each cycle while the tail stays
+  put, so the whole body visibly squashes and stretches like a concertina. A long, thin
+  body of plain tubes bends in steps at every bone; for a smooth S, wrap the head, body
+  and tail in one `"wrap": {"mode": "creature"}` group (a `"pattern": "stripes"` or
+  `"mottled"` wrap also gives it markings).
 
 ### Clip timing, and using the models in a game engine
 

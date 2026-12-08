@@ -49,20 +49,6 @@ const statusText = computed(() => {
       </button>
     </div>
 
-    <h3>What you can make</h3>
-    <a class="agent-example" href="/examples/river-scene/index.html" target="_blank" rel="noopener">
-      <img src="/examples/river-scene/preview.jpg" alt="A low-poly river scene: a crocodile snapping at a leaping piranha, toucans flying over palm trees, a turtle on the beach" width="560" height="323" loading="lazy" />
-      <span class="agent-example-text">
-        <strong>River scene</strong>
-        <span>
-          Ten rigged, animated models and a three.js scene to show them off, built with a couple of prompts like
-          <em>“Make a low-poly crocodile, then nine more river creatures and trees. Export them as .glb and put them in a
-          three.js scene doing something fun.”</em>
-        </span>
-        <span class="agent-example-open">Open the example ↗</span>
-      </span>
-    </a>
-
     <h3>Set up</h3>
     <ol>
       <li>
@@ -76,6 +62,20 @@ const statusText = computed(() => {
       <li>Turn the link on here. The dot turns green when the agent's server is running. The agent can also open this page by itself.</li>
       <li>Ask for a model, for example <em>“make a low-poly fox with a walk cycle and export it to fox.glb”</em>.</li>
     </ol>
+
+    <h3>Examples</h3>
+    <a class="agent-example" href="/examples/river-scene/index.html" target="_blank" rel="noopener">
+      <img src="/examples/river-scene/preview.jpg" alt="A low-poly river scene: a crocodile snapping at a leaping piranha, toucans flying over palm trees, a turtle on the beach" width="560" height="323" loading="lazy" />
+      <span class="agent-example-text">
+        <strong>River scene</strong>
+        <span>
+          Ten rigged, animated models and a three.js scene to show them off, built with a couple of prompts like
+          <em>“Make a low-poly crocodile, then nine more river creatures and trees. Export them as .glb and put them in a
+          three.js scene doing something fun.”</em>
+        </span>
+        <span class="agent-example-open">Open the example ↗</span>
+      </span>
+    </a>
 
     <h3>Good to know</h3>
     <ul>

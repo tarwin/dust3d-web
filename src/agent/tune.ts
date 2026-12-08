@@ -148,29 +148,35 @@ function parentCandidates(parent: JsonObject, center: V): [string, number[][]][]
   });
 }
 
-/** Edits of a stitched shell's root: every line's node nearest the seam. */
-function stitchCandidates(group: JsonObject, center: V): [string, JsonObject][] {
+const STITCH_MAX_MOVE = 0.5; // x the original first segment of a line
+
+/**
+ * Edits of a stitched shell's root: the first node of every line (lines run from the
+ * root to the edge). A root moves along its line, within half of the line's original
+ * first segment, so the shell keeps its shape.
+ */
+function stitchCandidates(group: JsonObject, original: JsonObject): [string, JsonObject][] {
   const lines = group.lines as Json[];
+  const before = (original.lines as Json[]).map(lineNodes);
   const roots = lines.map((line, li) => {
     const nodes = lineNodes(line);
-    let k = 0;
-    nodes.forEach((q, i) => norm(sub(q, center)) < norm(sub(nodes[k], center)) && (k = i));
-    const neighbour = k === 0 ? nodes[1] : nodes[k - 1];
-    return { li, k, along: sub(neighbour, nodes[k]) };
+    return { li, along: nodes.length > 1 ? sub(nodes[1], nodes[0]) : [0, 0, 0] };
   });
   const out: [string, JsonObject][] = [];
-  const edit = (label: string, fn: (q: number[], along: V) => number[]) => {
+  const edit = (label: string, fn: (q: number[], along: V) => number[], bounded = false) => {
     const g = clone(group);
-    for (const { li, k, along } of roots) {
+    for (const { li, along } of roots) {
       const nodes = clone(lineNodes((g.lines as Json[])[li]));
-      nodes[k] = fn(nodes[k], along);
+      nodes[0] = fn(nodes[0], along);
+      const b = before[li];
+      if (bounded && b && b.length > 1 && norm(sub(nodes[0], b[0])) > STITCH_MAX_MOVE * norm(sub(b[1], b[0])) + 1e-9) return;
       const line = (g.lines as Json[])[li];
       if (Array.isArray(line)) (g.lines as Json[])[li] = nodes;
       else if (isObject(line)) line.nodes = nodes;
     }
     out.push([label, g]);
   };
-  for (const f of [-0.9, -0.5, -0.25, 0.25]) edit(`move roots ${f > 0 ? '+' : ''}${f.toFixed(2)} of the first segment outward`, (q, a) => [q[0] + a[0] * f, q[1] + a[1] * f, q[2] + a[2] * f, q[3], ...q.slice(4)]);
+  for (const f of [-0.4, -0.2, 0.2]) edit(`move roots ${f > 0 ? 'out' : 'in'} ${Math.abs(f).toFixed(1)} of the first segment`, (q, a) => [q[0] + a[0] * f, q[1] + a[1] * f, q[2] + a[2] * f, q[3], ...q.slice(4)], true);
   for (const s of [0.7, 1.4]) edit(`scale root thickness x${s.toFixed(1)}`, (q) => [...q.slice(0, 3), q[3] * s, ...q.slice(4)]);
   for (const seg of [4, 6, 8]) {
     if (Number(group.targetSegments ?? 0) === seg) continue;
@@ -250,6 +256,7 @@ export async function tuneSeams(
   const { maxSteps = 12, target = 0.5, log = () => {}, cancelled = () => false } = options;
   let spec = clone(input);
   const original = new Map(tubeParts(spec.parts as Json[]).map((p) => [String(p.name), clone(p.nodes as number[][])]));
+  const originalStitch = new Map(stitchGroups(spec.parts as Json[]).map((g) => [String(g.name), clone(g)]));
   let evaluations = 0;
   const score = async (s: JsonObject) => {
     const stripped = clone(s);
@@ -298,15 +305,13 @@ export async function tuneSeams(
 
   const trialsFor = (seam: Seam): [string, JsonObject, string][] => {
     if (seam.failed) return failedTrials(seam);
-    const center = seam.center!;
     const trials: [string, JsonObject, string][] = [];
     const groups = new Map(stitchGroups(spec.parts as Json[]).map((g) => [String(g.name).replace(/ /g, '_'), g]));
-    for (const { name, mirrored } of seamNames(seam)) {
+    for (const { name } of seamNames(seam)) {
       const g = groups.get(name);
       if (!g) continue;
       if (changes.filter((c) => c.part === g.name).length >= 3) return [];
-      const c = mirrored ? [-center[0], center[1], center[2]] : [...center];
-      for (const [label, next] of stitchCandidates(g, c)) {
+      for (const [label, next] of stitchCandidates(g, originalStitch.get(String(g.name)) ?? g)) {
         const trial = clone(spec);
         replaceElement(trial.parts as Json[], String(g.name), next);
         trials.push([label, trial, String(g.name)]);
