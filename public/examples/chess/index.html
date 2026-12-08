@@ -293,8 +293,8 @@ function makePiece(p) {
   const obj = templates[p.c + p.t].clone(true);
   const s = UNIT * SCALE[p.t];
   obj.scale.setScalar(s);
-  // models face +Z; every animal faces whoever is looking at the board
-  obj.rotation.y = facing;
+  // models face +Z; each side faces its opponent (light sits at +Z, dark at -Z)
+  obj.rotation.y = facingOf(p.c);
   obj.userData.piece = p;
   obj.traverse((o) => { o.userData.owner = obj; });
   return obj;
@@ -312,7 +312,8 @@ let lastMove = null;
 let busy = false;
 let over = null;
 let viewSide = 'w';
-let facing = 0; // the pieces' y rotation: 0 faces light's side (+Z), PI dark's
+// the pieces' y rotation: light looks across the board towards dark (-Z), dark towards light (+Z)
+const facingOf = (c) => (c === 'w' ? Math.PI : 0);
 const moveLog = [];
 
 const $ = (id) => document.getElementById(id);
@@ -343,7 +344,6 @@ function rebuildCaptured() {
       const side = c === 'w' ? -1 : 1;
       const col = Math.floor(i / 8), row = i % 8;
       obj.position.set(side * (5.0 + col * 0.6), 0, side * (3.5 - row));
-      obj.rotation.y = facing;
       capturedGroup.add(obj);
     });
   }
@@ -566,7 +566,6 @@ renderer.domElement.addEventListener('pointermove', (ev) => {
 
 function setView(side, animate = true) {
   viewSide = side;
-  turnPieces(side === 'w' ? 0 : Math.PI, animate);
   const z = side === 'w' ? 1 : -1;
   const to = new THREE.Vector3(0, 9.5, 9.0 * z);
   if (!animate) { camera.position.copy(to); return; }
@@ -590,25 +589,6 @@ function setView(side, animate = true) {
   requestAnimationFrame(step);
 }
 
-// the animals turn round (each a moment after the last) to face the new viewer
-function turnPieces(target, animate) {
-  const from = facing;
-  facing = target;
-  const all = [...pieces.values(), ...capturedGroup.children];
-  if (!animate) { for (const o of all) o.rotation.y = target; return; }
-  const start = performance.now();
-  const step = (now) => {
-    let running = false;
-    all.forEach((o, i) => {
-      const k = Math.min(1, Math.max(0, (now - start - i * 12) / 450));
-      if (k < 1) running = true;
-      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-      o.rotation.y = from + (target - from) * e;
-    });
-    if (running) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-}
 
 function newGame() {
   game = Chess.newGame();
